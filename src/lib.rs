@@ -221,8 +221,8 @@ impl eframe::App for EjerciciosApp {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(app: eframe::winit::platform::android::activity::AndroidApp) {
-    use eframe::winit::platform::android::EventLoopBuilderExtAndroid;
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
 
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {
