@@ -26,10 +26,17 @@ pub enum TemaAcento {
     #[serde(alias = "BronceOscuro", alias = "AmbarSolar")]
     AmbarDorado,
     RubiCristal,
+    CoralVivo,
+    MentaFresca,
+    CobaltoElectrico,
+    RosaCuarzo,
+    OroChampan,
+    CianGlaciar,
+    LimaNeo,
 }
 
 impl TemaAcento {
-    pub fn todos() -> [TemaAcento; 7] {
+    pub fn todos() -> [TemaAcento; 14] {
         [
             TemaAcento::TitanioHielo,
             TemaAcento::ZafiroProfundo,
@@ -38,6 +45,13 @@ impl TemaAcento {
             TemaAcento::EsmeraldaCristal,
             TemaAcento::AmbarDorado,
             TemaAcento::RubiCristal,
+            TemaAcento::CoralVivo,
+            TemaAcento::MentaFresca,
+            TemaAcento::CobaltoElectrico,
+            TemaAcento::RosaCuarzo,
+            TemaAcento::OroChampan,
+            TemaAcento::CianGlaciar,
+            TemaAcento::LimaNeo,
         ]
     }
 
@@ -50,6 +64,13 @@ impl TemaAcento {
             TemaAcento::EsmeraldaCristal => "Esmeralda",
             TemaAcento::AmbarDorado => "Ámbar",
             TemaAcento::RubiCristal => "Rubí",
+            TemaAcento::CoralVivo => "Coral",
+            TemaAcento::MentaFresca => "Menta",
+            TemaAcento::CobaltoElectrico => "Cobalto",
+            TemaAcento::RosaCuarzo => "Rosa",
+            TemaAcento::OroChampan => "Oro",
+            TemaAcento::CianGlaciar => "Cian",
+            TemaAcento::LimaNeo => "Lima",
         }
     }
 }
@@ -67,10 +88,14 @@ pub enum ModoFondo {
     ZafiroNocturno,
     EsmeraldaNocturno,
     AmatistaNocturna,
+    CarmesiNocturno,
+    OceanoProfundo,
+    CremaSuave,
+    PizarraFria,
 }
 
 impl ModoFondo {
-    pub fn todos() -> [ModoFondo; 8] {
+    pub fn todos() -> [ModoFondo; 12] {
         [
             ModoFondo::Obsidiana,
             ModoFondo::NegroOled,
@@ -80,6 +105,10 @@ impl ModoFondo {
             ModoFondo::ZafiroNocturno,
             ModoFondo::EsmeraldaNocturno,
             ModoFondo::AmatistaNocturna,
+            ModoFondo::CarmesiNocturno,
+            ModoFondo::OceanoProfundo,
+            ModoFondo::CremaSuave,
+            ModoFondo::PizarraFria,
         ]
     }
 
@@ -87,30 +116,41 @@ impl ModoFondo {
         match self {
             ModoFondo::Obsidiana => "Obsidiana",
             ModoFondo::NegroOled => "Negro OLED",
-            ModoFondo::BlancoCristal => "Blanco Cristal",
-            ModoFondo::ArenaPerla => "Arena Perla",
+            ModoFondo::BlancoCristal => "Blanco",
+            ModoFondo::ArenaPerla => "Arena",
             ModoFondo::Grafito => "Grafito",
             ModoFondo::ZafiroNocturno => "Medianoche",
             ModoFondo::EsmeraldaNocturno => "Bosque",
             ModoFondo::AmatistaNocturna => "Amatista",
+            ModoFondo::CarmesiNocturno => "Carmesí",
+            ModoFondo::OceanoProfundo => "Océano",
+            ModoFondo::CremaSuave => "Crema",
+            ModoFondo::PizarraFria => "Pizarra",
         }
     }
 
     pub fn subtitulo(self) -> &'static str {
         match self {
-            ModoFondo::Obsidiana => "Vidrio carbón",
+            ModoFondo::Obsidiana => "Carbón sólido",
             ModoFondo::NegroOled => "Negro puro",
-            ModoFondo::BlancoCristal => "Claro esmerilado",
+            ModoFondo::BlancoCristal => "Claro limpio",
             ModoFondo::ArenaPerla => "Marfil cálido",
-            ModoFondo::Grafito => "Titanio oscuro",
+            ModoFondo::Grafito => "Gris titanio",
             ModoFondo::ZafiroNocturno => "Azul profundo",
-            ModoFondo::EsmeraldaNocturno => "Verde nocturno",
+            ModoFondo::EsmeraldaNocturno => "Verde oscuro",
             ModoFondo::AmatistaNocturna => "Violeta oscuro",
+            ModoFondo::CarmesiNocturno => "Vino oscuro",
+            ModoFondo::OceanoProfundo => "Petróleo frío",
+            ModoFondo::CremaSuave => "Beige claro",
+            ModoFondo::PizarraFria => "Azul acero",
         }
     }
 
     pub fn es_claro(self) -> bool {
-        matches!(self, ModoFondo::BlancoCristal | ModoFondo::ArenaPerla)
+        matches!(
+            self,
+            ModoFondo::BlancoCristal | ModoFondo::ArenaPerla | ModoFondo::CremaSuave
+        )
     }
 }
 
@@ -307,6 +347,7 @@ pub struct PerfilPersona {
     pub id: u32,
     pub nombre: String,
     pub avatar_color_idx: usize,
+    pub avatar_path: Option<String>,
     pub objetivo: ObjetivoPersona,
     pub nivel: NivelPersona,
     pub ejercicios: Vec<ConfigEjercicio>,
@@ -338,6 +379,7 @@ impl Default for PerfilPersona {
             id: 1,
             nombre: "Principal".into(),
             avatar_color_idx: 0,
+            avatar_path: None,
             objetivo: ObjetivoPersona::Fuerza,
             nivel: NivelPersona::Intermedio,
             ejercicios: Vec::new(),
@@ -369,16 +411,16 @@ impl Default for AjustesApp {
         Self {
             modo_fondo: ModoFondo::Obsidiana,
             acento: TemaAcento::TitanioHielo,
-            intensidad_cristal: 0.72,
+            intensidad_cristal: 0.78,
             escala_texto: 1.0,
             animaciones_fluidas: true,
-            fondo_animado: true,
+            fondo_animado: false,
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
             zona_horaria_horas: -5,
             margen_superior: 34.0,
-            margen_inferior: 18.0,
+            margen_inferior: 48.0,
         }
     }
 }
@@ -443,7 +485,7 @@ impl AppData {
         self.ajustes.escala_texto = self.ajustes.escala_texto.clamp(0.88, 1.22);
         self.ajustes.zona_horaria_horas = self.ajustes.zona_horaria_horas.clamp(-12, 14);
         self.ajustes.margen_superior = self.ajustes.margen_superior.clamp(0.0, 80.0);
-        self.ajustes.margen_inferior = self.ajustes.margen_inferior.clamp(0.0, 64.0);
+        self.ajustes.margen_inferior = self.ajustes.margen_inferior.clamp(0.0, 80.0);
 
         for perfil in &mut self.perfiles {
             if perfil.nombre.trim().is_empty() {
