@@ -3730,29 +3730,23 @@ impl FitnessGlassApp {
         }
 
 let mt = ctx.input(|i| i.multi_touch());
-        if let Some(m) = mt {
-            if m.zoom_delta.is_finite() && (m.zoom_delta - 1.0).abs() > 0.002 {
-                crop.zoom = (crop.zoom * m.zoom_delta).clamp(1.0, 4.0);
-            }
-            let d = m.translation_delta;
-            if d.x.is_finite() && d.y.is_finite() && d.length_sq() > 0.0 {
-                let w = crop.img_w.max(1) as f32;
-                let h = crop.img_h.max(1) as f32;
-                let vp_side = (screen.width() - 56.0).clamp(220.0, 310.0);
-                let circle_r = vp_side * 0.44;
-                let crop_side = (w.min(h) / crop.zoom).max(1.0);
-                let scale = (circle_r * 2.0) / crop_side;
-                crop.cx -= d.x / (w * scale);
-                crop.cy -= d.y / (h * scale);
-            }
-        }
-
-        let mut accion: Option<u8> = None; // 1 = cancelar, 2 = guardar
-            crop.ultimo_pinch_pos = Some(m.center_pos);
-        } else {
-            crop.ultimo_pinch_pos = None;
-        }
-
+     if let Some(m) = mt {
+         if m.zoom_delta.is_finite() && (m.zoom_delta - 1.0).abs() > 0.002 {
+             crop.zoom = (crop.zoom * m.zoom_delta).clamp(1.0, 4.0);
+         }
+         let d = m.translation_delta;
+         if d.x.is_finite() && d.y.is_finite() && d.length_sq() > 0.0 {
+             let w = crop.img_w.max(1) as f32;
+             let h = crop.img_h.max(1) as f32;
+             let vp_side = (screen.width() - 56.0).clamp(220.0, 310.0);
+             let circle_r = vp_side * 0.44;
+             let crop_side = (w.min(h) / crop.zoom).max(1.0);
+             let scale = (circle_r * 2.0) / crop_side;
+             crop.cx -= d.x / (w * scale);
+             crop.cy -= d.y / (h * scale);
+         }
+     }
+        
         let mut accion: Option<u8> = None; // 1 = cancelar, 2 = guardar
         egui::Area::new(Id::new("overlay_crop_editor"))
             .order(egui::Order::Foreground)
