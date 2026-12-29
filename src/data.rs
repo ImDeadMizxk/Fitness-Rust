@@ -92,6 +92,7 @@ pub fn crear_perfil_nuevo(
         id,
         nombre,
         avatar_color_idx,
+        avatar_path: None,
         objetivo,
         nivel,
         ejercicios,
@@ -143,7 +144,6 @@ pub fn aplicar_plantilla_semanal(perfil: &mut PerfilPersona, plantilla: usize) {
             },
         };
 
-        // Activar automáticamente en el perfil los ejercicios asignados por la plantilla
         for id in &ids {
             if let Some(cfg) = perfil.ejercicios.iter_mut().find(|c| c.ejercicio_id == *id) {
                 cfg.activo = true;
