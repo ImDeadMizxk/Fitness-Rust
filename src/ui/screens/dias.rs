@@ -115,12 +115,12 @@ impl FitnessApp {
                                     quitar_id = Some(*eid);
                                 }
                                 if pos + 1 < ids.len()
-                                    && theme::boton_pill(ui, pal, "↓", 28.0, 30.0, false).clicked()
+                                    && theme::boton_pill(ui, pal, "v", 28.0, 30.0, false).clicked()
                                 {
                                     mover = Some((pos, 1));
                                 }
                                 if pos > 0
-                                    && theme::boton_pill(ui, pal, "↑", 28.0, 30.0, false).clicked()
+                                    && theme::boton_pill(ui, pal, "^", 28.0, 30.0, false).clicked()
                                 {
                                     mover = Some((pos, -1));
                                 }
