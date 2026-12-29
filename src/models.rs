@@ -15,6 +15,7 @@ pub const DIAS_CORTO: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TemaAcento {
     #[default]
+    DuraznoCalido,
     #[serde(alias = "CianAurora")]
     TitanioHielo,
     #[serde(alias = "EsmeraldaNeo")]
@@ -36,8 +37,9 @@ pub enum TemaAcento {
 }
 
 impl TemaAcento {
-    pub fn todos() -> [TemaAcento; 14] {
+    pub fn todos() -> [TemaAcento; 15] {
         [
+            TemaAcento::DuraznoCalido,
             TemaAcento::TitanioHielo,
             TemaAcento::ZafiroProfundo,
             TemaAcento::PlatinoPuro,
@@ -57,6 +59,7 @@ impl TemaAcento {
 
     pub fn nombre(self) -> &'static str {
         match self {
+            TemaAcento::DuraznoCalido => "Durazno",
             TemaAcento::TitanioHielo => "Hielo",
             TemaAcento::ZafiroProfundo => "Zafiro",
             TemaAcento::PlatinoPuro => "Platino",
@@ -78,6 +81,7 @@ impl TemaAcento {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModoFondo {
     #[default]
+    RustifyOscuro,
     #[serde(alias = "Oscuro")]
     Obsidiana,
     NegroOled,
@@ -95,8 +99,9 @@ pub enum ModoFondo {
 }
 
 impl ModoFondo {
-    pub fn todos() -> [ModoFondo; 12] {
+    pub fn todos() -> [ModoFondo; 13] {
         [
+            ModoFondo::RustifyOscuro,
             ModoFondo::Obsidiana,
             ModoFondo::NegroOled,
             ModoFondo::BlancoCristal,
@@ -114,6 +119,7 @@ impl ModoFondo {
 
     pub fn nombre(self) -> &'static str {
         match self {
+            ModoFondo::RustifyOscuro => "Rustify",
             ModoFondo::Obsidiana => "Obsidiana",
             ModoFondo::NegroOled => "Negro OLED",
             ModoFondo::BlancoCristal => "Blanco",
@@ -131,6 +137,7 @@ impl ModoFondo {
 
     pub fn subtitulo(self) -> &'static str {
         match self {
+            ModoFondo::RustifyOscuro => "Carbón cálido",
             ModoFondo::Obsidiana => "Carbón sólido",
             ModoFondo::NegroOled => "Negro puro",
             ModoFondo::BlancoCristal => "Claro limpio",
@@ -356,6 +363,13 @@ pub struct PerfilPersona {
 }
 
 impl PerfilPersona {
+    pub fn tiene_nombre_personalizado(&self) -> bool {
+        let n = self.nombre.trim();
+        !n.is_empty()
+            && !n.eq_ignore_ascii_case("Principal")
+            && !n.starts_with("Perfil ")
+    }
+
     pub fn dias_activos(&self) -> usize {
         self.plan_semanal.iter().filter(|d| d.activo).count()
     }
@@ -409,8 +423,8 @@ pub struct AjustesApp {
 impl Default for AjustesApp {
     fn default() -> Self {
         Self {
-            modo_fondo: ModoFondo::Obsidiana,
-            acento: TemaAcento::TitanioHielo,
+            modo_fondo: ModoFondo::RustifyOscuro,
+            acento: TemaAcento::DuraznoCalido,
             intensidad_cristal: 0.78,
             escala_texto: 1.0,
             animaciones_fluidas: true,
