@@ -428,7 +428,7 @@ pub fn badge_pill(ui: &mut egui::Ui, pal: &Palette, text: &str, fg: Color32, bg:
         });
 }
 
-// Botón estilo cápsula Rustify: activo = blanco suave con texto oscuro, inactivo = gris humo
+// Botón estilo cápsula Glass Oscure: activo = blanco suave con texto oscuro, inactivo = gris humo
 pub fn boton_pill(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -615,7 +615,7 @@ pub fn switch_cristal(
     resp
 }
 
-// Slider minimalista estilo Rustify (riel delgado + perilla circular blanca)
+// Slider minimalista estilo Glass Oscure (riel delgado + perilla circular blanca)
 pub fn slider_rustify(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -707,7 +707,7 @@ pub fn tarjeta_tema(
 
     let dot_col = if seleccionado {
         pal.accent
-    } else if modo == ModoFondo::RustifyOscuro {
+    } else if modo == ModoFondo::GlassOscure {
         accent_swatch(TemaAcento::DuraznoCalido, false)
     } else {
         accent_swatch(
