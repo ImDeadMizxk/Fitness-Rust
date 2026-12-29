@@ -15,28 +15,32 @@ pub const DIAS_CORTO: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TemaAcento {
     #[default]
-    CianAurora,
-    EsmeraldaNeo,
-    VioletaPulso,
-    AmbarSolar,
+    #[serde(alias = "CianAurora")]
+    TitanioHielo,
+    #[serde(alias = "EsmeraldaNeo")]
+    ZafiroProfundo,
+    #[serde(alias = "VioletaPulso")]
+    PlatinoPuro,
+    #[serde(alias = "AmbarSolar")]
+    BronceOscuro,
 }
 
 impl TemaAcento {
     pub fn todos() -> [TemaAcento; 4] {
         [
-            TemaAcento::CianAurora,
-            TemaAcento::EsmeraldaNeo,
-            TemaAcento::VioletaPulso,
-            TemaAcento::AmbarSolar,
+            TemaAcento::TitanioHielo,
+            TemaAcento::ZafiroProfundo,
+            TemaAcento::PlatinoPuro,
+            TemaAcento::BronceOscuro,
         ]
     }
 
     pub fn nombre(self) -> &'static str {
         match self {
-            TemaAcento::CianAurora => "Cian Aurora",
-            TemaAcento::EsmeraldaNeo => "Esmeralda",
-            TemaAcento::VioletaPulso => "Violeta",
-            TemaAcento::AmbarSolar => "Ámbar",
+            TemaAcento::TitanioHielo => "Titanio Hielo",
+            TemaAcento::ZafiroProfundo => "Zafiro",
+            TemaAcento::PlatinoPuro => "Platino",
+            TemaAcento::BronceOscuro => "Bronce",
         }
     }
 }
@@ -269,6 +273,7 @@ pub struct AjustesApp {
     pub modo_fondo: ModoFondo,
     pub acento: TemaAcento,
     pub intensidad_cristal: f32,
+    pub animaciones_fluidas: bool,
     pub descanso_default_secs: u32,
     pub auto_descanso: bool,
     pub mostrar_bienvenida: bool,
@@ -281,8 +286,9 @@ impl Default for AjustesApp {
     fn default() -> Self {
         Self {
             modo_fondo: ModoFondo::Oscuro,
-            acento: TemaAcento::CianAurora,
+            acento: TemaAcento::TitanioHielo,
             intensidad_cristal: 0.72,
+            animaciones_fluidas: true,
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
