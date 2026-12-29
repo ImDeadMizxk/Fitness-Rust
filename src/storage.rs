@@ -4,7 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const ARCHIVO_DATOS: &str = "pulseglass_data.json";
+const ARCHIVO_DATOS: &str = "fitnessglass_data.json";
+const ARCHIVO_ANTERIOR: &str = "pulseglass_data.json";
 
 pub fn ruta_archivo(data_dir: &Option<PathBuf>) -> Option<PathBuf> {
     data_dir.as_ref().map(|d| d.join(ARCHIVO_DATOS))
@@ -19,6 +20,20 @@ pub fn cargar(data_dir: &Option<PathBuf>) -> (AppData, String) {
     };
 
     if !ruta.exists() {
+        // Migrar datos previos si existen
+        if let Some(dir) = data_dir {
+            let viejo = dir.join(ARCHIVO_ANTERIOR);
+            if viejo.exists() {
+                if let Ok(contenido) = fs::read_to_string(&viejo) {
+                    if let Ok(mut data) = serde_json::from_str::<AppData>(&contenido) {
+                        data.sanitize();
+                        let _ = guardar(data_dir, &data);
+                        return (data, "Perfiles previos migrados correctamente".into());
+                    }
+                }
+            }
+        }
+
         let data = datos_iniciales();
         let estado = match guardar(data_dir, &data) {
             Ok(msg) => msg,
@@ -31,11 +46,11 @@ pub fn cargar(data_dir: &Option<PathBuf>) -> (AppData, String) {
         Ok(contenido) => match serde_json::from_str::<AppData>(&contenido) {
             Ok(mut data) => {
                 data.sanitize();
-                (data, "Datos cargados desde el dispositivo".into())
+                (data, "Sincronizado en memoria local".into())
             }
             Err(_) => {
                 let data = datos_iniciales();
-                (data, "Archivo dañado; se cargó copia limpia".into())
+                (data, "Archivo dañado; se restauró copia limpia".into())
             }
         },
         Err(_) => (datos_iniciales(), "No se pudo leer el guardado".into()),
@@ -58,7 +73,7 @@ pub fn guardar(data_dir: &Option<PathBuf>, data: &AppData) -> Result<String, Str
     let res = fs::write(&tmp, &json).and_then(|_| fs::rename(&tmp, &ruta));
     if res.is_ok() {
         return Ok(format!(
-            "Guardado automático {}",
+            "Guardado {}",
             fecha_hoy_corta(data.ajustes.zona_horaria_horas)
         ));
     }
@@ -66,7 +81,7 @@ pub fn guardar(data_dir: &Option<PathBuf>, data: &AppData) -> Result<String, Str
     fs::write(&ruta, &json)
         .map(|_| {
             format!(
-                "Guardado automático {}",
+                "Guardado {}",
                 fecha_hoy_corta(data.ajustes.zona_horaria_horas)
             )
         })
@@ -80,7 +95,6 @@ pub fn hoy_dia_semana_idx(offset_horas: i32) -> usize {
         .unwrap_or(0);
     let local_secs = now_secs + (offset_horas as i64) * 3600;
     let days = local_secs.div_euclid(86_400);
-    // 1970-01-01 fue Jueves -> 3 cuando Lunes=0 y Domingo=6
     ((days + 3).rem_euclid(7)) as usize
 }
 
