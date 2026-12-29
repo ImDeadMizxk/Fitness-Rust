@@ -282,13 +282,13 @@ jobs:
           find build_classes -name '*.class' -print0 | xargs -0 "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --min-api 24 --output build_dex
 
           # 2. Generar AndroidManifest.xml con hasCode=true y MainActivity
-          VERSION_CODE=$((320 + ${{ github.run_number }}))
+          VERSION_CODE=$((330 + ${{ github.run_number }}))
           cat > AndroidManifest.xml <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.evan.ejercicios"
               android:versionCode="${VERSION_CODE}"
-              android:versionName="3.2.0">
+              android:versionName="3.3.0">
 
               <uses-sdk
                   android:minSdkVersion="24"
@@ -342,7 +342,7 @@ jobs:
             --min-sdk-version 24 \
             --target-sdk-version 34 \
             --version-code "$VERSION_CODE" \
-            --version-name "3.2.0" \
+            --version-name "3.3.0" \
             --auto-add-overlay \
             -o build_apk/unsigned.apk \
             build_compiled_res/res.zip
@@ -393,7 +393,7 @@ jobs:
       - name: Publicar APK en Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.2.${{ github.run_number }}
-          name: Fitness Glass v3.2.${{ github.run_number }}
-          body: "Fitness Glass v3.2 (estilo Rustify oscuro + durazno cálido, galería nativa con permisos y recorte zoom/arrastre, guardado automático, confirmación al restablecer y animación de bienvenida)."
+          tag_name: v3.3.${{ github.run_number }}
+          name: Fitness Glass v3.3.${{ github.run_number }}
+          body: "Fitness Glass v3.3 (tema Glass oscuro + durazno cálido, teclado nativo de Android, configuración inicial con nombre y foto, sliders protegidos con botones +/-, animaciones fluidas, guardado automático y confirmación al restablecer)."
           files: FitnessGlass.apk
