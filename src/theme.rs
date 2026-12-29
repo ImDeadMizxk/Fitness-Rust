@@ -90,6 +90,30 @@ pub fn cargar_textura_logo(ctx: &egui::Context) -> Option<TextureHandle> {
     Some(ctx.load_texture("fitness_glass_logo", img, TextureOptions::LINEAR))
 }
 
+pub fn cargar_preview_foto(
+    ctx: &egui::Context,
+    cache_key: &str,
+    path: &Path,
+    max_dim: u32,
+) -> Option<(TextureHandle, u32, u32)> {
+    let img = image::open(path).ok()?;
+    let (orig_w, orig_h) = (img.width(), img.height());
+    if orig_w == 0 || orig_h == 0 {
+        return None;
+    }
+    let limit = max_dim.clamp(128, 1024);
+    let preview = if orig_w.max(orig_h) > limit {
+        img.thumbnail(limit, limit)
+    } else {
+        img
+    };
+    let rgba = preview.to_rgba8();
+    let (pw, ph) = (rgba.width() as usize, rgba.height() as usize);
+    let ci = ColorImage::from_rgba_unmultiplied([pw, ph], rgba.as_raw());
+    let tex = ctx.load_texture(cache_key.to_owned(), ci, TextureOptions::LINEAR);
+    Some((tex, orig_w, orig_h))
+}
+
 fn recortar_cuadrado_rgba(path: &Path, dim: u32) -> Option<Vec<u8>> {
     let img = image::open(path).ok()?;
     let (w, h) = (img.width(), img.height());
@@ -127,43 +151,48 @@ fn aplicar_mascara_circular(raw: &mut [u8], dim: u32) {
     }
 }
 
-fn aplicar_mascara_redondeada(raw: &mut [u8], dim: u32, radius: f32) {
-    let half = dim as f32 * 0.5;
-    let r = radius.clamp(0.0, half);
-    let inner = half - r;
-    for y in 0..dim {
-        let py = (y as f32 + 0.5 - half).abs();
-        for x in 0..dim {
-            let px = (x as f32 + 0.5 - half).abs();
-            let qx = (px - inner).max(0.0);
-            let qy = (py - inner).max(0.0);
-            let dist = (qx * qx + qy * qy).sqrt();
-            let alpha = if dist <= r - 1.0 {
-                1.0_f32
-            } else if dist >= r + 0.5 {
-                0.0_f32
-            } else {
-                (r + 0.5 - dist) / 1.5
-            };
-            let idx = ((y * dim + x) * 4 + 3) as usize;
-            raw[idx] = ((raw[idx] as f32) * alpha).round() as u8;
-        }
-    }
-}
-
-pub fn procesar_y_guardar_avatar(origen: &Path, destino: &Path) -> Result<(), String> {
+pub fn procesar_y_guardar_avatar_encuadre(
+    origen: &Path,
+    destino: &Path,
+    zoom: f32,
+    cx: f32,
+    cy: f32,
+) -> Result<(), String> {
     let img = image::open(origen).map_err(|e| format!("No se pudo leer la imagen: {e}"))?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return Err("Imagen vacía o inválida".into());
     }
-    let side = w.min(h);
-    let x0 = (w - side) / 2;
-    let y0 = (h - side) / 2;
+    let z = zoom.clamp(1.0, 4.0);
+    let base_side = w.min(h) as f32;
+    let crop_side = (base_side / z).max(1.0);
+    let side_u = (crop_side.round() as u32).clamp(1, w.min(h));
+
+    let half_nx = (side_u as f32 * 0.5) / w as f32;
+    let half_ny = (side_u as f32 * 0.5) / h as f32;
+    let cx_c = if half_nx >= 0.5 {
+        0.5
+    } else {
+        cx.clamp(half_nx, 1.0 - half_nx)
+    };
+    let cy_c = if half_ny >= 0.5 {
+        0.5
+    } else {
+        cy.clamp(half_ny, 1.0 - half_ny)
+    };
+
+    let x0 = (cx_c * w as f32 - side_u as f32 * 0.5)
+        .round()
+        .clamp(0.0, (w - side_u) as f32) as u32;
+    let y0 = (cy_c * h as f32 - side_u as f32 * 0.5)
+        .round()
+        .clamp(0.0, (h - side_u) as f32) as u32;
+
     let rgba = img
-        .crop_imm(x0, y0, side, side)
+        .crop_imm(x0, y0, side_u, side_u)
         .resize_exact(256, 256, image::imageops::FilterType::Triangle)
         .to_rgba8();
+
     if let Some(parent) = destino.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -183,17 +212,63 @@ pub fn cargar_avatar_circular(
     Some(ctx.load_texture(cache_key.to_owned(), ci, TextureOptions::LINEAR))
 }
 
-pub fn cargar_miniatura_cuadrada(
-    ctx: &egui::Context,
-    cache_key: &str,
-    path: &Path,
-    dim: u32,
-) -> Option<TextureHandle> {
-    let dim = dim.clamp(64, 256);
-    let mut raw = recortar_cuadrado_rgba(path, dim)?;
-    aplicar_mascara_redondeada(&mut raw, dim, dim as f32 * 0.16);
-    let ci = ColorImage::from_rgba_unmultiplied([dim as usize, dim as usize], &raw);
-    Some(ctx.load_texture(cache_key.to_owned(), ci, TextureOptions::LINEAR))
+pub fn dibujar_mascara_circular_recorte(
+    painter: &egui::Painter,
+    vp_rect: Rect,
+    circle_r: f32,
+    overlay_col: Color32,
+    ring_col: Color32,
+    mostrar_guias: bool,
+) {
+    let center = vp_rect.center();
+    let outer_r = vp_rect.width().max(vp_rect.height()) * 0.95;
+    const SEGS: usize = 64;
+
+    let mut mesh = Mesh::default();
+    for i in 0..=SEGS {
+        let ang = (i as f32 / SEGS as f32) * TAU;
+        let (s, c) = ang.sin_cos();
+        mesh.colored_vertex(
+            egui::pos2(center.x + c * circle_r, center.y + s * circle_r),
+            overlay_col,
+        );
+        mesh.colored_vertex(
+            egui::pos2(center.x + c * outer_r, center.y + s * outer_r),
+            overlay_col,
+        );
+    }
+    for i in 0..SEGS as u32 {
+        let i0 = i * 2;
+        let o0 = i0 + 1;
+        let i1 = i0 + 2;
+        let o1 = i0 + 3;
+        mesh.add_triangle(i0, o0, o1);
+        mesh.add_triangle(i0, o1, i1);
+    }
+
+    let clipped = painter.with_clip_rect(vp_rect);
+    clipped.add(Shape::mesh(mesh));
+
+    if mostrar_guias {
+        let gcol = Color32::from_rgba_unmultiplied(255, 255, 255, 72);
+        let d = circle_r * 0.62;
+        clipped.line_segment(
+            [
+                egui::pos2(center.x - d, center.y),
+                egui::pos2(center.x + d, center.y),
+            ],
+            Stroke::new(0.8, gcol),
+        );
+        clipped.line_segment(
+            [
+                egui::pos2(center.x, center.y - d),
+                egui::pos2(center.x, center.y + d),
+            ],
+            Stroke::new(0.8, gcol),
+        );
+    }
+
+    clipped.circle_stroke(center, circle_r, Stroke::new(2.0, ring_col));
 }
 
 pub fn dibujar_avatar_perfil(
@@ -209,7 +284,7 @@ pub fn dibujar_avatar_perfil(
     painter.circle_filled(
         center + egui::vec2(0.0, 1.5),
         r + 0.5,
-        Color32::from_rgba_unmultiplied(0, 0, 0, if claro { 24 } else { 70 }),
+        Color32::from_rgba_unmultiplied(0, 0, 0, if claro { 24 } else { 72 }),
     );
     if let Some(t) = tex {
         let img_rect = Rect::from_center_size(center, egui::vec2(r * 2.0, r * 2.0));
@@ -222,7 +297,7 @@ pub fn dibujar_avatar_perfil(
         painter.circle_stroke(center, r, Stroke::new(1.8, ring));
     } else {
         painter.circle_filled(center, r, core);
-        painter.circle_stroke(center, r, Stroke::new(1.6, ring));
+        painter.circle_stroke(center, r, Stroke::new(1.5, ring));
         let ini = nombre
             .chars()
             .next()
@@ -271,8 +346,8 @@ pub fn rich_bold(text: impl Into<String>, size: f32, color: Color32) -> egui::Ri
 
 fn contrast_on(c: Color32) -> Color32 {
     let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
-    if lum > 158.0 {
-        Color32::from_rgb(12, 16, 24)
+    if lum > 152.0 {
+        Color32::from_rgb(20, 22, 27)
     } else {
         Color32::from_rgb(248, 250, 255)
     }
@@ -280,19 +355,22 @@ fn contrast_on(c: Color32) -> Color32 {
 
 pub fn accent_swatch(tema: TemaAcento, claro: bool) -> Color32 {
     match (tema, claro) {
+        (TemaAcento::DuraznoCalido, false) => Color32::from_rgb(240, 166, 125),
+        (TemaAcento::DuraznoCalido, true) => Color32::from_rgb(204, 108, 62),
+
         (TemaAcento::TitanioHielo, false) => Color32::from_rgb(126, 189, 245),
         (TemaAcento::TitanioHielo, true) => Color32::from_rgb(30, 102, 182),
 
         (TemaAcento::ZafiroProfundo, false) => Color32::from_rgb(76, 148, 248),
         (TemaAcento::ZafiroProfundo, true) => Color32::from_rgb(24, 88, 204),
 
-        (TemaAcento::PlatinoPuro, false) => Color32::from_rgb(206, 215, 228),
+        (TemaAcento::PlatinoPuro, false) => Color32::from_rgb(214, 220, 230),
         (TemaAcento::PlatinoPuro, true) => Color32::from_rgb(62, 74, 94),
 
         (TemaAcento::VioletaPrisma, false) => Color32::from_rgb(164, 128, 250),
         (TemaAcento::VioletaPrisma, true) => Color32::from_rgb(102, 58, 198),
 
-        (TemaAcento::EsmeraldaCristal, false) => Color32::from_rgb(68, 198, 148),
+        (TemaAcento::EsmeraldaCristal, false) => Color32::from_rgb(72, 204, 148),
         (TemaAcento::EsmeraldaCristal, true) => Color32::from_rgb(18, 132, 92),
 
         (TemaAcento::AmbarDorado, false) => Color32::from_rgb(236, 174, 82),
@@ -326,20 +404,25 @@ pub fn accent_swatch(tema: TemaAcento, claro: bool) -> Color32 {
 
 pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
     match modo {
+        ModoFondo::RustifyOscuro => (
+            Color32::from_rgb(30, 32, 37),
+            Color32::from_rgb(44, 47, 55),
+            Color32::from_rgb(66, 70, 80),
+        ),
         ModoFondo::Obsidiana => (
-            Color32::from_rgb(11, 13, 18),
-            Color32::from_rgb(22, 26, 35),
-            Color32::from_rgb(46, 54, 70),
+            Color32::from_rgb(13, 15, 20),
+            Color32::from_rgb(24, 28, 36),
+            Color32::from_rgb(48, 55, 70),
         ),
         ModoFondo::NegroOled => (
             Color32::from_rgb(0, 0, 0),
-            Color32::from_rgb(17, 19, 25),
-            Color32::from_rgb(44, 48, 60),
+            Color32::from_rgb(19, 21, 26),
+            Color32::from_rgb(46, 50, 60),
         ),
         ModoFondo::BlancoCristal => (
-            Color32::from_rgb(240, 243, 248),
+            Color32::from_rgb(241, 243, 247),
             Color32::from_rgb(255, 255, 255),
-            Color32::from_rgb(210, 218, 232),
+            Color32::from_rgb(212, 218, 229),
         ),
         ModoFondo::ArenaPerla => (
             Color32::from_rgb(239, 232, 220),
@@ -352,29 +435,29 @@ pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
             Color32::from_rgb(66, 73, 86),
         ),
         ModoFondo::ZafiroNocturno => (
-            Color32::from_rgb(8, 16, 31),
-            Color32::from_rgb(17, 29, 52),
-            Color32::from_rgb(40, 62, 100),
+            Color32::from_rgb(10, 18, 32),
+            Color32::from_rgb(19, 31, 52),
+            Color32::from_rgb(42, 62, 98),
         ),
         ModoFondo::EsmeraldaNocturno => (
-            Color32::from_rgb(8, 20, 17),
-            Color32::from_rgb(16, 35, 30),
-            Color32::from_rgb(38, 70, 60),
+            Color32::from_rgb(10, 21, 18),
+            Color32::from_rgb(18, 36, 31),
+            Color32::from_rgb(40, 70, 60),
         ),
         ModoFondo::AmatistaNocturna => (
-            Color32::from_rgb(18, 12, 28),
-            Color32::from_rgb(31, 22, 48),
-            Color32::from_rgb(66, 48, 94),
+            Color32::from_rgb(20, 14, 29),
+            Color32::from_rgb(33, 24, 48),
+            Color32::from_rgb(66, 48, 92),
         ),
         ModoFondo::CarmesiNocturno => (
-            Color32::from_rgb(26, 11, 16),
-            Color32::from_rgb(43, 20, 28),
+            Color32::from_rgb(27, 13, 18),
+            Color32::from_rgb(44, 22, 30),
             Color32::from_rgb(84, 42, 56),
         ),
         ModoFondo::OceanoProfundo => (
-            Color32::from_rgb(7, 20, 26),
-            Color32::from_rgb(15, 34, 43),
-            Color32::from_rgb(37, 69, 84),
+            Color32::from_rgb(9, 21, 27),
+            Color32::from_rgb(17, 35, 44),
+            Color32::from_rgb(39, 69, 84),
         ),
         ModoFondo::CremaSuave => (
             Color32::from_rgb(245, 241, 232),
@@ -382,9 +465,9 @@ pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
             Color32::from_rgb(222, 213, 196),
         ),
         ModoFondo::PizarraFria => (
-            Color32::from_rgb(18, 24, 33),
-            Color32::from_rgb(30, 38, 51),
-            Color32::from_rgb(56, 70, 92),
+            Color32::from_rgb(19, 25, 34),
+            Color32::from_rgb(31, 39, 52),
+            Color32::from_rgb(56, 70, 90),
         ),
     }
 }
@@ -392,26 +475,26 @@ pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
 pub fn avatar_tone(idx: usize, claro: bool) -> (Color32, Color32, Color32) {
     if claro {
         const TONES: [(Color32, Color32, Color32); 8] = [
+            (Color32::from_rgb(204, 108, 62), Color32::from_rgb(248, 230, 218), Color32::from_rgb(112, 52, 22)),
             (Color32::from_rgb(36, 104, 180), Color32::from_rgb(220, 234, 248), Color32::from_rgb(20, 52, 92)),
             (Color32::from_rgb(96, 68, 180), Color32::from_rgb(232, 226, 248), Color32::from_rgb(52, 34, 108)),
-            (Color32::from_rgb(172, 108, 32), Color32::from_rgb(248, 236, 216), Color32::from_rgb(96, 58, 14)),
             (Color32::from_rgb(22, 132, 96), Color32::from_rgb(218, 242, 234), Color32::from_rgb(14, 74, 54)),
             (Color32::from_rgb(76, 88, 108), Color32::from_rgb(226, 232, 240), Color32::from_rgb(34, 42, 56)),
             (Color32::from_rgb(176, 48, 76), Color32::from_rgb(248, 224, 230), Color32::from_rgb(104, 26, 46)),
             (Color32::from_rgb(16, 128, 148), Color32::from_rgb(216, 240, 245), Color32::from_rgb(12, 72, 86)),
-            (Color32::from_rgb(196, 76, 52), Color32::from_rgb(248, 226, 220), Color32::from_rgb(112, 36, 22)),
+            (Color32::from_rgb(172, 118, 32), Color32::from_rgb(248, 236, 214), Color32::from_rgb(96, 62, 14)),
         ];
         TONES[idx % TONES.len()]
     } else {
         const TONES: [(Color32, Color32, Color32); 8] = [
-            (Color32::from_rgb(126, 189, 245), Color32::from_rgb(22, 32, 48), Color32::from_rgb(236, 244, 252)),
-            (Color32::from_rgb(170, 138, 246), Color32::from_rgb(30, 24, 48), Color32::from_rgb(240, 236, 252)),
-            (Color32::from_rgb(230, 178, 96), Color32::from_rgb(38, 30, 20), Color32::from_rgb(248, 242, 232)),
-            (Color32::from_rgb(80, 198, 152), Color32::from_rgb(18, 36, 30), Color32::from_rgb(232, 248, 242)),
-            (Color32::from_rgb(192, 204, 222), Color32::from_rgb(30, 34, 42), Color32::from_rgb(240, 244, 250)),
-            (Color32::from_rgb(230, 108, 130), Color32::from_rgb(42, 22, 28), Color32::from_rgb(250, 236, 240)),
-            (Color32::from_rgb(82, 204, 224), Color32::from_rgb(16, 36, 42), Color32::from_rgb(232, 248, 252)),
-            (Color32::from_rgb(242, 132, 108), Color32::from_rgb(42, 26, 22), Color32::from_rgb(252, 238, 234)),
+            (Color32::from_rgb(240, 166, 125), Color32::from_rgb(52, 42, 38), Color32::from_rgb(252, 242, 236)),
+            (Color32::from_rgb(126, 189, 245), Color32::from_rgb(32, 42, 56), Color32::from_rgb(236, 244, 252)),
+            (Color32::from_rgb(174, 142, 246), Color32::from_rgb(40, 34, 56), Color32::from_rgb(240, 236, 252)),
+            (Color32::from_rgb(84, 202, 154), Color32::from_rgb(26, 44, 38), Color32::from_rgb(232, 248, 242)),
+            (Color32::from_rgb(200, 208, 222), Color32::from_rgb(44, 48, 56), Color32::from_rgb(242, 244, 248)),
+            (Color32::from_rgb(234, 110, 132), Color32::from_rgb(52, 30, 36), Color32::from_rgb(250, 236, 240)),
+            (Color32::from_rgb(86, 204, 224), Color32::from_rgb(26, 44, 50), Color32::from_rgb(232, 248, 252)),
+            (Color32::from_rgb(234, 188, 102), Color32::from_rgb(50, 42, 28), Color32::from_rgb(250, 244, 232)),
         ];
         TONES[idx % TONES.len()]
     }
@@ -430,6 +513,11 @@ pub struct Palette {
     pub glass_surface_subtle: Color32,
     pub dock_fill: Color32,
     pub input_fill: Color32,
+
+    pub pill_active_bg: Color32,
+    pub pill_active_fg: Color32,
+    pub pill_idle_bg: Color32,
+    pub track_idle: Color32,
 
     pub glass_rim_top: Color32,
     pub glass_rim_side: Color32,
@@ -469,43 +557,68 @@ impl Palette {
         let on_accent = contrast_on(accent);
 
         let accent_soft = if es_claro {
-            lerp_col(accent, Color32::BLACK, 0.18)
+            lerp_col(accent, Color32::BLACK, 0.16)
         } else {
-            lerp_col(accent, Color32::WHITE, 0.22)
+            lerp_col(accent, Color32::WHITE, 0.24)
         };
 
         let (bg_solid, card_base, border_base) = fondo_swatch(modo);
-        let card_factor = 0.52 + inten * 0.48;
+        let card_factor = 0.50 + inten * 0.50;
         let glass_fill = lerp_col(bg_solid, card_base, card_factor);
         let glass_fill_elevated = if es_claro {
-            lerp_col(glass_fill, Color32::WHITE, 0.50)
+            lerp_col(glass_fill, Color32::WHITE, 0.55)
         } else {
-            lerp_col(glass_fill, Color32::WHITE, 0.05)
+            lerp_col(glass_fill, Color32::WHITE, 0.06)
         };
-        let glass_fill_hero = lerp_col(glass_fill, accent, if es_claro { 0.05 } else { 0.09 });
+        let glass_fill_hero = lerp_col(glass_fill, accent, if es_claro { 0.06 } else { 0.08 });
         let glass_surface_subtle = if es_claro {
-            lerp_col(glass_fill, bg_solid, 0.55)
+            lerp_col(glass_fill, bg_solid, 0.58)
         } else {
-            lerp_col(bg_solid, card_base, 0.45)
+            lerp_col(bg_solid, card_base, 0.58)
         };
-        let dock_fill = glass_fill_elevated;
+        let dock_fill = if es_claro {
+            lerp_col(Color32::WHITE, bg_solid, 0.12)
+        } else {
+            lerp_col(bg_solid, Color32::BLACK, 0.18)
+        };
         let input_fill = if es_claro {
             Color32::WHITE
         } else {
-            lerp_col(bg_solid, card_base, 0.35)
+            lerp_col(glass_fill, Color32::WHITE, 0.04)
+        };
+
+        let pill_active_bg = if es_claro {
+            Color32::from_rgb(28, 32, 40)
+        } else {
+            Color32::from_rgb(242, 243, 246)
+        };
+        let pill_active_fg = if es_claro {
+            Color32::from_rgb(248, 249, 252)
+        } else {
+            Color32::from_rgb(24, 26, 31)
+        };
+        let pill_idle_bg = if es_claro {
+            lerp_col(bg_solid, border_base, 0.45)
+        } else {
+            lerp_col(glass_fill, Color32::WHITE, 0.08)
+        };
+        let track_idle = if es_claro {
+            Color32::from_rgb(202, 209, 222)
+        } else {
+            Color32::from_rgb(70, 74, 84)
         };
 
         let accent_glow = Color32::from_rgba_unmultiplied(
             accent.r(),
             accent.g(),
             accent.b(),
-            if es_claro { 30 } else { 42 },
+            if es_claro { 32 } else { 44 },
         );
         let accent_line = Color32::from_rgba_unmultiplied(
             accent.r(),
             accent.g(),
             accent.b(),
-            if es_claro { 140 } else { 150 },
+            if es_claro { 140 } else { 132 },
         );
 
         if es_claro {
@@ -519,23 +632,27 @@ impl Palette {
                 glass_surface_subtle,
                 dock_fill,
                 input_fill,
+                pill_active_bg,
+                pill_active_fg,
+                pill_idle_bg,
+                track_idle,
                 glass_rim_top: border_base,
                 glass_rim_side: border_base,
                 glass_rim_bottom: border_base,
-                glass_shadow: Color32::from_rgba_unmultiplied(24, 34, 52, 20),
-                glass_shadow_soft: Color32::from_rgba_unmultiplied(24, 34, 52, 11),
-                glass_shadow_deep: Color32::from_rgba_unmultiplied(24, 34, 52, 30),
-                text_primary: Color32::from_rgb(18, 23, 34),
-                text_secondary: Color32::from_rgb(72, 84, 104),
-                text_muted: Color32::from_rgb(112, 124, 144),
+                glass_shadow: Color32::from_rgba_unmultiplied(24, 30, 42, 18),
+                glass_shadow_soft: Color32::from_rgba_unmultiplied(24, 30, 42, 10),
+                glass_shadow_deep: Color32::from_rgba_unmultiplied(24, 30, 42, 28),
+                text_primary: Color32::from_rgb(22, 25, 32),
+                text_secondary: Color32::from_rgb(76, 84, 98),
+                text_muted: Color32::from_rgb(116, 124, 140),
                 accent,
                 accent_soft,
                 accent_glow,
                 accent_line,
                 on_accent,
-                success: Color32::from_rgb(20, 138, 96),
-                warning: Color32::from_rgb(184, 118, 20),
-                danger: Color32::from_rgb(186, 52, 70),
+                success: Color32::from_rgb(22, 140, 96),
+                warning: Color32::from_rgb(188, 118, 22),
+                danger: Color32::from_rgb(190, 56, 72),
             }
         } else {
             Self {
@@ -548,23 +665,27 @@ impl Palette {
                 glass_surface_subtle,
                 dock_fill,
                 input_fill,
-                glass_rim_top: lerp_col(border_base, Color32::WHITE, 0.12),
+                pill_active_bg,
+                pill_active_fg,
+                pill_idle_bg,
+                track_idle,
+                glass_rim_top: lerp_col(border_base, Color32::WHITE, 0.10),
                 glass_rim_side: border_base,
-                glass_rim_bottom: lerp_col(border_base, bg_solid, 0.28),
-                glass_shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 62),
+                glass_rim_bottom: lerp_col(border_base, bg_solid, 0.25),
+                glass_shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 58),
                 glass_shadow_soft: Color32::from_rgba_unmultiplied(0, 0, 0, 32),
-                glass_shadow_deep: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
-                text_primary: Color32::from_rgb(242, 245, 250),
-                text_secondary: Color32::from_rgb(174, 185, 202),
-                text_muted: Color32::from_rgb(122, 134, 154),
+                glass_shadow_deep: Color32::from_rgba_unmultiplied(0, 0, 0, 92),
+                text_primary: Color32::from_rgb(242, 243, 246),
+                text_secondary: Color32::from_rgb(174, 179, 190),
+                text_muted: Color32::from_rgb(126, 132, 145),
                 accent,
                 accent_soft,
                 accent_glow,
                 accent_line,
                 on_accent,
-                success: Color32::from_rgb(80, 198, 152),
-                warning: Color32::from_rgb(232, 174, 84),
-                danger: Color32::from_rgb(228, 98, 116),
+                success: Color32::from_rgb(92, 206, 152),
+                warning: Color32::from_rgb(238, 178, 92),
+                danger: Color32::from_rgb(234, 104, 118),
             }
         }
     }
@@ -575,6 +696,7 @@ pub fn aplicar_estilo_global(ctx: &egui::Context, pal: &Palette) {
     style.spacing.scroll.floating = true;
     style.spacing.scroll.bar_width = 3.0;
     style.spacing.scroll.bar_inner_margin = 2.0;
+    style.spacing.slider_rail_height = 4.0;
 
     style
         .text_styles
@@ -605,16 +727,16 @@ pub fn aplicar_estilo_global(ctx: &egui::Context, pal: &Palette) {
 
     visuals.widgets.inactive.bg_fill = pal.input_fill;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.glass_rim_side);
-    visuals.widgets.inactive.rounding = Rounding::same(12.0);
+    visuals.widgets.inactive.rounding = Rounding::same(99.0);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text_primary);
 
     visuals.widgets.hovered.bg_fill = pal.glass_fill_elevated;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.accent_line);
-    visuals.widgets.hovered.rounding = Rounding::same(12.0);
+    visuals.widgets.hovered.rounding = Rounding::same(99.0);
 
     visuals.widgets.active.bg_fill = pal.accent_glow;
     visuals.widgets.active.bg_stroke = Stroke::new(1.2, pal.accent);
-    visuals.widgets.active.rounding = Rounding::same(12.0);
+    visuals.widgets.active.rounding = Rounding::same(99.0);
 
     visuals.extreme_bg_color = pal.input_fill;
 
@@ -682,20 +804,35 @@ pub fn dibujar_fondo_solido(
         let t = time as f32;
         let w = rect.width();
         let h = rect.height();
-        let r_base = w.max(h) * 0.48;
-        let p1 = egui::pos2(
-            rect.left() + w * (0.28 + 0.08 * (t * 0.14).sin()),
-            rect.top() + h * (0.16 + 0.05 * (t * 0.11).cos()),
+        let r_top = w.max(h) * 0.44;
+        let p_top = egui::pos2(
+            rect.left() + w * (0.28 + 0.06 * (t * 0.14).sin()),
+            rect.top() + h * (0.14 + 0.04 * (t * 0.11).cos()),
         );
         dibujar_glow_radial(
             painter,
-            p1,
-            r_base,
+            p_top,
+            r_top,
             Color32::from_rgba_unmultiplied(
                 pal.accent.r(),
                 pal.accent.g(),
                 pal.accent.b(),
-                if pal.es_claro { 16 } else { 22 },
+                if pal.es_claro { 14 } else { 20 },
+            ),
+        );
+        let p_bot = egui::pos2(
+            rect.left() + w * (0.64 - 0.06 * (t * 0.12).cos()),
+            rect.bottom() - h * 0.10,
+        );
+        dibujar_glow_radial(
+            painter,
+            p_bot,
+            w.max(h) * 0.40,
+            Color32::from_rgba_unmultiplied(
+                pal.accent.r(),
+                pal.accent.g(),
+                pal.accent.b(),
+                if pal.es_claro { 10 } else { 18 },
             ),
         );
     }
@@ -760,7 +897,7 @@ pub fn glass_card_custom<R>(
 
     let bg = vec![
         Shape::rect_filled(
-            rect.translate(egui::vec2(0.0, 2.5)),
+            rect.translate(egui::vec2(0.0, 2.0)),
             r,
             if pal.es_claro {
                 pal.glass_shadow
@@ -784,7 +921,7 @@ pub fn badge_pill(ui: &mut egui::Ui, pal: &Palette, text: &str, fg: Color32, bg:
         .rounding(Rounding::same(99.0))
         .stroke(Stroke::new(
             0.9,
-            Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 100),
+            Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 95),
         ))
         .inner_margin(Margin::symmetric(9.0, 3.0))
         .show(ui, |ui| {
@@ -792,6 +929,52 @@ pub fn badge_pill(ui: &mut egui::Ui, pal: &Palette, text: &str, fg: Color32, bg:
         });
 }
 
+// Botón estilo cápsula Rustify: activo = blanco suave con texto oscuro, inactivo = gris humo
+pub fn boton_pill(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    texto: &str,
+    alto: f32,
+    ancho: f32,
+    activo: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
+    let press_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("pill_press"),
+        resp.is_pointer_button_down_on(),
+        0.09,
+    );
+    let draw_rect = rect.shrink(press_t * 1.1);
+    let painter = ui.painter();
+    let r = Rounding::same(draw_rect.height() * 0.5);
+
+    let (fill, border, text_col) = if activo {
+        (pal.pill_active_bg, pal.pill_active_bg, pal.pill_active_fg)
+    } else if press_t > 0.2 || resp.hovered() {
+        (pal.glass_fill_elevated, pal.glass_rim_top, pal.text_primary)
+    } else {
+        (pal.pill_idle_bg, pal.glass_rim_side, pal.text_primary)
+    };
+
+    painter.rect_filled(draw_rect, r, fill);
+    if !activo {
+        painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    }
+
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    let f = if activo { font_bold(f_sz) } else { font_reg(f_sz) };
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        f,
+        text_col,
+    );
+
+    resp
+}
+
+// Botón principal estilo cápsula: destacado = color de acento (durazno), secundario = humo
 pub fn boton_cristal(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -806,9 +989,9 @@ pub fn boton_cristal(
         resp.is_pointer_button_down_on(),
         0.09,
     );
-    let draw_rect = rect.shrink(press_t * 1.2);
+    let draw_rect = rect.shrink(press_t * 1.1);
     let painter = ui.painter();
-    let r = Rounding::same((alto * 0.34).min(14.0));
+    let r = Rounding::same(draw_rect.height() * 0.5);
 
     let (fill, border, text_col) = if destacado {
         let base = if press_t > 0.25 {
@@ -818,13 +1001,15 @@ pub fn boton_cristal(
         };
         (base, base, pal.on_accent)
     } else if press_t > 0.2 || resp.hovered() {
-        (pal.glass_fill_elevated, pal.accent_line, pal.text_primary)
+        (pal.glass_fill_elevated, pal.glass_rim_top, pal.text_primary)
     } else {
-        (pal.glass_surface_subtle, pal.glass_rim_side, pal.text_primary)
+        (pal.pill_idle_bg, pal.glass_rim_side, pal.text_primary)
     };
 
     painter.rect_filled(draw_rect, r, fill);
-    painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    if !destacado {
+        painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    }
 
     let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
     let f = if destacado { font_bold(f_sz) } else { font_reg(f_sz) };
@@ -853,15 +1038,15 @@ pub fn boton_peligro(
         resp.is_pointer_button_down_on(),
         0.09,
     );
-    let draw_rect = rect.shrink(press_t * 1.2);
+    let draw_rect = rect.shrink(press_t * 1.1);
     let painter = ui.painter();
-    let r = Rounding::same((alto * 0.34).min(14.0));
+    let r = Rounding::same(draw_rect.height() * 0.5);
 
     let (fill, border, fg) = if confirmado {
         (pal.danger, pal.danger, contrast_on(pal.danger))
     } else {
         (
-            Color32::from_rgba_unmultiplied(pal.danger.r(), pal.danger.g(), pal.danger.b(), 26),
+            Color32::from_rgba_unmultiplied(pal.danger.r(), pal.danger.g(), pal.danger.b(), 28),
             Color32::from_rgba_unmultiplied(pal.danger.r(), pal.danger.g(), pal.danger.b(), 120),
             pal.danger,
         )
@@ -874,7 +1059,11 @@ pub fn boton_peligro(
         snap_pos(painter, draw_rect.center()),
         egui::Align2::CENTER_CENTER,
         texto,
-        font_reg(f_sz),
+        if confirmado {
+            font_bold(f_sz)
+        } else {
+            font_reg(f_sz)
+        },
         fg,
     );
     resp
@@ -900,9 +1089,9 @@ pub fn switch_cristal(
     };
 
     let off_col = if pal.es_claro {
-        Color32::from_rgb(200, 209, 224)
+        Color32::from_rgb(200, 208, 220)
     } else {
-        Color32::from_rgb(44, 52, 66)
+        Color32::from_rgb(56, 60, 70)
     };
     let track_fill = lerp_col(off_col, pal.accent, t);
     let track_stroke = if *activo { pal.accent } else { pal.glass_rim_side };
@@ -920,9 +1109,77 @@ pub fn switch_cristal(
     } else if pal.es_claro {
         Color32::WHITE
     } else {
-        Color32::from_rgb(220, 228, 238)
+        Color32::from_rgb(232, 234, 240)
     };
     painter.circle_filled(knob, 9.6, knob_col);
+
+    resp
+}
+
+// Slider minimalista estilo Rustify (riel delgado + perilla circular blanca)
+pub fn slider_rustify(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    use_accent: bool,
+) -> egui::Response {
+    let w = ui.available_width().max(60.0);
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click_and_drag());
+    let span = (max - min).max(f32::EPSILON);
+    let knob_r = if resp.dragged() || resp.hovered() {
+        7.8
+    } else {
+        6.5
+    };
+    let x0 = rect.left() + 8.0;
+    let x1 = rect.right() - 8.0;
+    let rail_w = (x1 - x0).max(1.0);
+
+    if resp.clicked() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let frac = ((pos.x - x0) / rail_w).clamp(0.0, 1.0);
+            let nuevo = min + frac * span;
+            if (nuevo - *value).abs() > 1e-4 {
+                *value = nuevo;
+                resp.mark_changed();
+            }
+        }
+    }
+
+    let frac = ((*value - min) / span).clamp(0.0, 1.0);
+    let cy = rect.center().y;
+    let knob_x = x0 + frac * rail_w;
+    let painter = ui.painter();
+
+    let rail_rect = Rect::from_min_max(egui::pos2(x0, cy - 2.0), egui::pos2(x1, cy + 2.0));
+    painter.rect_filled(rail_rect, Rounding::same(2.0), pal.track_idle);
+
+    let fill_col = if use_accent {
+        pal.accent
+    } else {
+        pal.pill_active_bg
+    };
+    if knob_x > x0 + 0.5 {
+        let active_rect = Rect::from_min_max(egui::pos2(x0, cy - 2.0), egui::pos2(knob_x, cy + 2.0));
+        painter.rect_filled(active_rect, Rounding::same(2.0), fill_col);
+    }
+
+    let knob_pos = egui::pos2(knob_x, cy);
+    painter.circle_filled(
+        knob_pos + egui::vec2(0.0, 1.0),
+        knob_r + 0.5,
+        pal.glass_shadow_soft,
+    );
+    let knob_col = if use_accent && pal.es_claro {
+        pal.accent
+    } else if pal.es_claro {
+        pal.pill_active_bg
+    } else {
+        Color32::from_rgb(246, 247, 250)
+    };
+    painter.circle_filled(knob_pos, knob_r, knob_col);
 
     resp
 }
@@ -951,10 +1208,12 @@ pub fn tarjeta_tema(
 
     let dot_col = if seleccionado {
         pal.accent
+    } else if modo == ModoFondo::RustifyOscuro {
+        accent_swatch(TemaAcento::DuraznoCalido, false)
     } else {
         accent_swatch(
             if modo.es_claro() {
-                TemaAcento::ZafiroProfundo
+                TemaAcento::DuraznoCalido
             } else {
                 TemaAcento::TitanioHielo
             },
@@ -969,14 +1228,14 @@ pub fn tarjeta_tema(
     painter.circle_filled(egui::pos2(mini.right() - 10.0, mini.center().y), 3.8, rim_sw);
 
     let title_col = if modo.es_claro() {
-        Color32::from_rgb(20, 26, 38)
+        Color32::from_rgb(20, 24, 32)
     } else {
-        Color32::from_rgb(240, 244, 250)
+        Color32::from_rgb(242, 243, 246)
     };
     let sub_col = if modo.es_claro() {
-        Color32::from_rgb(90, 102, 120)
+        Color32::from_rgb(90, 100, 118)
     } else {
-        Color32::from_rgb(148, 160, 180)
+        Color32::from_rgb(152, 160, 174)
     };
 
     painter.text(
@@ -1050,6 +1309,7 @@ pub enum Icono {
     Check,
     ChevronDown,
     Imagen,
+    Warning,
 }
 
 pub fn dibujar_icono(painter: &egui::Painter, c: Pos2, size: f32, icono: Icono, color: Color32) {
@@ -1198,6 +1458,24 @@ pub fn dibujar_icono(painter: &egui::Painter, c: Pos2, size: f32, icono: Icono, 
             ];
             painter.add(Shape::line(mtn, st));
         }
+        Icono::Warning => {
+            let tri = vec![
+                egui::pos2(c.x, c.y - s * 0.88),
+                egui::pos2(c.x + s * 0.90, c.y + s * 0.76),
+                egui::pos2(c.x - s * 0.90, c.y + s * 0.76),
+                egui::pos2(c.x, c.y - s * 0.88),
+            ];
+            painter.add(Shape::line(tri, st));
+            painter.line_segment(
+                [egui::pos2(c.x, c.y - s * 0.26), egui::pos2(c.x, c.y + s * 0.24)],
+                st,
+            );
+            painter.circle_filled(
+                egui::pos2(c.x, c.y + s * 0.50),
+                (size * 0.068).max(1.4),
+                color,
+            );
+        }
     }
 }
 
@@ -1243,14 +1521,14 @@ pub fn anillo_temporizador(
 
     let outer_tick = radius + size * 0.05;
     let major_col = if pal.es_claro {
-        Color32::from_rgba_unmultiplied(36, 52, 78, 120)
+        Color32::from_rgba_unmultiplied(36, 48, 68, 120)
     } else {
-        Color32::from_rgba_unmultiplied(210, 224, 244, 100)
+        Color32::from_rgba_unmultiplied(218, 222, 232, 92)
     };
     let minor_col = if pal.es_claro {
-        Color32::from_rgba_unmultiplied(72, 88, 114, 44)
+        Color32::from_rgba_unmultiplied(72, 84, 108, 42)
     } else {
-        Color32::from_rgba_unmultiplied(160, 174, 196, 36)
+        Color32::from_rgba_unmultiplied(156, 162, 178, 32)
     };
     for i in 0..60 {
         let ang = -PI * 0.5 + (i as f32 / 60.0) * TAU;
@@ -1267,7 +1545,7 @@ pub fn anillo_temporizador(
     }
 
     let track_col = if pal.es_claro {
-        Color32::from_rgba_unmultiplied(36, 52, 78, 28)
+        Color32::from_rgba_unmultiplied(36, 48, 68, 28)
     } else {
         Color32::from_rgba_unmultiplied(255, 255, 255, 22)
     };
