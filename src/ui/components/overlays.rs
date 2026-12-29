@@ -28,7 +28,6 @@ impl FitnessApp {
             None
         };
 
-        // Desvanecimiento global al salir (2.15s -> 2.60s)
         let exit_alpha = if elapsed > dur - 0.45 {
             1.0 - ease_in_out((elapsed - (dur - 0.45)) / 0.45)
         } else {
@@ -56,7 +55,7 @@ impl FitnessApp {
 
                 let center = screen.center() - egui::vec2(0.0, 26.0);
 
-                // Etapa 1: Resplandor cálido + Logo + arco durazno (0.0 -> 0.65s)
+                // Etapa 1: Resplandor cálido + Logo + arco
                 let t1 = ease_out_cubic(elapsed / 0.58);
                 theme::dibujar_glow_radial(
                     painter,
@@ -84,7 +83,7 @@ impl FitnessApp {
                     theme::dibujar_logo(painter, self.logo_tex.as_ref(), logo_c, logo_sz, pal);
                 }
 
-                // Etapa 2: "BIENVENIDO A" (0.45s -> 0.95s)
+                // Etapa 2: "BIENVENIDO A"
                 let t2 = ease_out_cubic((elapsed - 0.45) / 0.48);
                 if t2 > 0.01 {
                     let y2 = center.y + 22.0 + (1.0 - t2) * 14.0;
@@ -97,7 +96,7 @@ impl FitnessApp {
                     );
                 }
 
-                // Etapa 3: "Fitness Glass" + subrayado de acento (0.68s -> 1.25s)
+                // Etapa 3: "Fitness Glass" + subrayado
                 let t3 = ease_out_cubic((elapsed - 0.68) / 0.50);
                 if t3 > 0.01 {
                     let y3 = center.y + 52.0 + (1.0 - t3) * 16.0;
@@ -121,7 +120,7 @@ impl FitnessApp {
                     }
                 }
 
-                // Etapa 4: SOLO si ya puso un nombre personalizado
+                // Etapa 4: Nombre y foto si ya fueron configurados
                 if tiene_nombre {
                     let t4 = ease_out_cubic((elapsed - 1.05) / 0.48);
                     if t4 > 0.01 {
@@ -201,5 +200,136 @@ impl FitnessApp {
                         ui.label(theme::rich_bold(&t.msg, pal.fs(12.0), fg));
                     });
             });
+    }
+
+    pub(crate) fn render_onboarding(&mut self, ctx: &egui::Context, pal: &Palette) {
+        if self.splash.activo || !self.onboarding_activo || self.crop.is_some() {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let p_idx = self.data.perfil_activo_idx();
+        let perfil_id = self.data.perfiles[p_idx].id;
+        let perfil_color = self.data.perfiles[p_idx].avatar_color_idx;
+        let nombre_snap = self.data.perfiles[p_idx].nombre.clone();
+        let tex_avatar = self.obtener_textura_avatar(ctx, perfil_id);
+
+        let mut pedir_galeria = false;
+        let mut nombre_cambio = false;
+        let mut finalizar = false;
+
+        egui::Area::new(egui::Id::new("onboarding_inicial"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let _ = ui.allocate_response(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    Rounding::ZERO,
+                    Color32::from_rgba_unmultiplied(
+                        pal.bg_solid.r(),
+                        pal.bg_solid.g(),
+                        pal.bg_solid.b(),
+                        246,
+                    ),
+                );
+
+                let cw = (screen.width() - 36.0).clamp(260.0, 360.0);
+                let ch = 356.0;
+                let crect = Rect::from_center_size(screen.center(), egui::vec2(cw, ch));
+                ui.painter()
+                    .rect_filled(crect, Rounding::same(24.0), pal.glass_fill_elevated);
+                ui.painter().rect_stroke(
+                    crect,
+                    Rounding::same(24.0),
+                    Stroke::new(1.0, pal.glass_rim_top),
+                );
+
+                ui.allocate_ui_at_rect(crect.shrink(20.0), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(theme::rich_bold(
+                            "Configura tu perfil",
+                            pal.fs(20.0),
+                            pal.text_primary,
+                        ));
+                        ui.add_space(4.0);
+                        ui.label(theme::rich_reg(
+                            "Elige tu foto y escribe cómo quieres que te llamemos.",
+                            pal.fs(12.0),
+                            pal.text_secondary,
+                        ));
+                        ui.add_space(16.0);
+
+                        let (av_rect, av_resp) =
+                            ui.allocate_exact_size(egui::vec2(88.0, 88.0), Sense::click());
+                        theme::dibujar_avatar_perfil(
+                            ui.painter(),
+                            av_rect.center(),
+                            41.0,
+                            perfil_color,
+                            &nombre_snap,
+                            tex_avatar.as_ref(),
+                            pal.es_claro,
+                        );
+                        let cam_c = egui::pos2(av_rect.right() - 10.0, av_rect.bottom() - 10.0);
+                        ui.painter().circle_filled(cam_c, 13.0, pal.accent);
+                        theme::dibujar_icono(
+                            ui.painter(),
+                            cam_c,
+                            14.0,
+                            theme::Icono::Imagen,
+                            pal.on_accent,
+                        );
+                        if av_resp.clicked() {
+                            pedir_galeria = true;
+                        }
+
+                        ui.add_space(8.0);
+                        if theme::boton_pill(ui, pal, "Elegir foto de galería", 32.0, 174.0, false)
+                            .clicked()
+                        {
+                            pedir_galeria = true;
+                        }
+
+                        ui.add_space(16.0);
+                        let tw = ui.available_width();
+                        let p_mut = &mut self.data.perfiles[p_idx];
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut p_mut.nombre)
+                                    .desired_width(tw)
+                                    .font(theme::font_reg(pal.fs(15.0)))
+                                    .hint_text("Tú nombre"),
+                            )
+                            .changed()
+                        {
+                            nombre_cambio = true;
+                        }
+
+                        ui.add_space(18.0);
+                        if theme::boton_cristal(ui, pal, "Guardar y comenzar", 44.0, tw, true)
+                            .clicked()
+                        {
+                            finalizar = true;
+                        }
+                    });
+                });
+            });
+
+        if nombre_cambio {
+            self.marcar_cambios(false);
+        }
+        if pedir_galeria {
+            self.abrir_galeria_perfil(perfil_id);
+        }
+        if finalizar {
+            let p_idx = self.data.perfil_activo_idx();
+            let vacio = self.data.perfiles[p_idx].nombre.trim().is_empty();
+            if vacio {
+                self.data.perfiles[p_idx].nombre = "Atleta".into();
+            }
+            self.onboarding_activo = false;
+            self.marcar_cambios(true);
+        }
     }
 }
