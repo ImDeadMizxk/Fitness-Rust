@@ -27,23 +27,42 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Instalar PIL y fuente Roboto
+      - name: Instalar PIL y fuente Roboto estática
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-pil fonts-roboto-unhinted || sudo apt-get install -y -qq python3-pil fonts-roboto || true
+          sudo apt-get install -y -qq python3-pil fonts-roboto-unhinted fonts-liberation || sudo apt-get install -y -qq python3-pil fonts-roboto fonts-liberation || true
           mkdir -p src/fonts
           REG=$(find /usr/share/fonts -iname "Roboto-Regular.ttf" | head -n 1 || true)
-          MED=$(find /usr/share/fonts -iname "Roboto-Medium.ttf" | head -n 1 || true)
           BLD=$(find /usr/share/fonts -iname "Roboto-Bold.ttf" | head -n 1 || true)
+          echo "REG encontrado: ${REG:-NINGUNO}"
+          echo "BLD encontrado: ${BLD:-NINGUNO}"
           if [ -n "$REG" ]; then cp "$REG" src/fonts/Roboto-Regular.ttf; fi
-          if [ -n "$MED" ]; then cp "$MED" src/fonts/Roboto-Medium.ttf; fi
           if [ -n "$BLD" ]; then cp "$BLD" src/fonts/Roboto-Bold.ttf; fi
+
+          # Fallback solo a fuentes estáticas (nunca fuente variable)
           if [ ! -f src/fonts/Roboto-Regular.ttf ]; then
-            curl -fsSL "https://github.com/google/fonts/raw/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf" -o src/fonts/Roboto-Regular.ttf
+            ALT_REG=$(find /usr/share/fonts -iname "LiberationSans-Regular.ttf" | head -n 1 || true)
+            if [ -n "$ALT_REG" ]; then cp "$ALT_REG" src/fonts/Roboto-Regular.ttf; fi
           fi
-          if [ ! -f src/fonts/Roboto-Medium.ttf ]; then cp src/fonts/Roboto-Regular.ttf src/fonts/Roboto-Medium.ttf; fi
-          if [ ! -f src/fonts/Roboto-Bold.ttf ]; then cp src/fonts/Roboto-Medium.ttf src/fonts/Roboto-Bold.ttf; fi
-          ls -lh src/fonts/
+          if [ ! -f src/fonts/Roboto-Bold.ttf ]; then
+            ALT_BLD=$(find /usr/share/fonts -iname "LiberationSans-Bold.ttf" | head -n 1 || true)
+            if [ -n "$ALT_BLD" ]; then
+              cp "$ALT_BLD" src/fonts/Roboto-Bold.ttf
+            else
+              cp src/fonts/Roboto-Regular.ttf src/fonts/Roboto-Bold.ttf
+            fi
+          fi
+          # Mantiene copia por compatibilidad si algo la busca
+          cp src/fonts/Roboto-Regular.ttf src/fonts/Roboto-Medium.ttf
+
+          python3 - <<'EOF'
+          import os
+          for name in ["Roboto-Regular.ttf", "Roboto-Bold.ttf"]:
+              p = os.path.join("src/fonts", name)
+              data = open(p, "rb").read()
+              es_var = b"fvar" in data[:4096] or b"fvar" in data
+              print(f"{name}: {len(data)//1024} KB | variable={es_var}")
+          EOF
 
       - name: Preparar íconos Android, recursos y logo interno
         run: |
@@ -53,7 +72,6 @@ jobs:
 
           if os.path.exists("icon.png"):
               raw = Image.open("icon.png").convert("RGBA")
-              # Si el PNG trae fondo blanco opaco en las esquinas, limpiarlo a transparente
               w, h = raw.size
               corners = [(2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3)]
               if raw.getchannel("A").getextrema()[0] >= 245:
@@ -66,7 +84,6 @@ jobs:
               if bbox:
                   raw = raw.crop(bbox)
 
-              # Centrar en lienzo cuadrado
               cw, ch = raw.size
               side = max(cw, ch)
               sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
@@ -76,13 +93,11 @@ jobs:
               d = ImageDraw.Draw(sq)
               d.rounded_rectangle((16, 16, 496, 496), radius=120, fill=(14, 18, 28, 255), outline=(140, 178, 224, 255), width=12)
 
-          # 1) Logo interno ligero (256x256 RGBA sin dependencias extra en Rust)
           os.makedirs("src", exist_ok=True)
           in_app = sq.resize((256, 256), Image.Resampling.LANCZOS)
           with open("src/app_logo_256.rgba", "wb") as f:
               f.write(in_app.tobytes())
 
-          # 2) Íconos legacy (API 24-25)
           legacy_sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -99,7 +114,6 @@ jobs:
               canvas.paste(icon_img, ((px - inner) // 2, (px - inner) // 2), icon_img)
               canvas.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
 
-          # 3) Ícono adaptativo (Android 8+): sin borde blanco feo
           fg_sizes = {
               "mipmap-mdpi": 108,
               "mipmap-hdpi": 162,
@@ -116,7 +130,6 @@ jobs:
               canvas.paste(fg_img, ((px - inner) // 2, (px - inner) // 2), fg_img)
               canvas.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
 
-          # 4) XML de recursos Android
           os.makedirs("res/values", exist_ok=True)
           with open("res/values/colors.xml", "w", encoding="utf-8") as f:
               f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#07090F</color>\n</resources>\n')
@@ -144,6 +157,63 @@ jobs:
 
       - name: Instalar cargo-apk
         run: cargo install cargo-apk --locked
+
+      - name: Parchear precisión highp en egui_glow (fix texto Android Mali)
+        run: |
+          cargo fetch --target aarch64-linux-android
+          python3 - <<'EOF'
+          import glob, os, re, shutil
+
+          cargo_home = os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo"))
+          matches = sorted(glob.glob(os.path.join(cargo_home, "registry", "src", "*", "egui_glow-0.29.*")))
+          if not matches:
+              print("AVISO: No se encontró egui_glow-0.29.* en caché de cargo.")
+              raise SystemExit(0)
+
+          src_dir = matches[-1]
+          dst_dir = os.path.join(".ci_patches", "egui_glow")
+          if os.path.exists(dst_dir):
+              shutil.rmtree(dst_dir)
+          os.makedirs(".ci_patches", exist_ok=True)
+          shutil.copytree(src_dir, dst_dir)
+          print(f"Copiado {src_dir} -> {dst_dir}")
+
+          patched = 0
+          for root, _, files in os.walk(os.path.join(dst_dir, "src")):
+              for fname in sorted(files):
+                  fpath = os.path.join(root, fname)
+                  if fname.endswith((".glsl", ".vert", ".frag")):
+                      with open(fpath, "r", encoding="utf-8") as f:
+                          content = f.read()
+                      updated = re.sub(r"\bmediump\b", "highp", content)
+                      if updated != content:
+                          with open(fpath, "w", encoding="utf-8") as f:
+                              f.write(updated)
+                          print(f"Parcheado shader {fname}: mediump -> highp")
+                          patched += 1
+                      else:
+                          print(f"Revisado shader {fname}: sin mediump")
+                  elif fname.endswith(".rs"):
+                      with open(fpath, "r", encoding="utf-8") as f:
+                          content = f.read()
+                      updated = re.sub(r"precision\s+mediump\s+float", "precision highp float", content)
+                      updated = re.sub(r"\bmediump\s+(vec[234]|float)\b", r"highp \1", updated)
+                      if updated != content:
+                          with open(fpath, "w", encoding="utf-8") as f:
+                              f.write(updated)
+                          print(f"Parcheado {fname}: precision/mediump -> highp")
+                          patched += 1
+
+          if patched > 0:
+              with open("Cargo.toml", "r", encoding="utf-8") as f:
+                  toml = f.read()
+              if "[patch.crates-io]" not in toml:
+                  with open("Cargo.toml", "a", encoding="utf-8") as f:
+                      f.write('\n[patch.crates-io]\negui_glow = { path = ".ci_patches/egui_glow" }\n')
+                  print("Registrado [patch.crates-io] para egui_glow.")
+          else:
+              print("AVISO: No se encontraron coincidencias de mediump para parchear.")
+          EOF
 
       - name: Compilar APK optimizado
         run: |
@@ -190,5 +260,5 @@ jobs:
         with:
           tag_name: v3.0.${{ github.run_number }}
           name: Fitness Glass v3.0.${{ github.run_number }}
-          body: "Fitness Glass v3.0 optimizado (Roboto, 8 temas Liquid Glass y logo adaptativo). Descarga FitnessGlass.apk en Assets."
+          body: "Fitness Glass v3.0 (texto nítido highp, Roboto estático, 8 temas Liquid Glass)."
           files: FitnessGlass.apk
