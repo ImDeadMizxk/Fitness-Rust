@@ -2137,7 +2137,7 @@ impl FitnessApp {
                         egui::TextEdit::singleline(&mut p_mut.nombre)
                             .desired_width(tw)
                             .font(theme::font_reg(pal.fs(14.0)))
-                            .hint_text("Ej. Evan"),
+                            .hint_text("Ej. Tú nombre"),
                     )
                     .changed()
                 {
