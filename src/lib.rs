@@ -54,7 +54,7 @@ impl eframe::App for FitnessApp {
                 self.render_dock(ui, &pal);
             });
 
-        // Contenido principal desplazable con transición suave entre pestañas
+        // Contenido principal desplazable con transición suave y scroll independiente por pestaña
         let trans_t = if self.data.ajustes.animaciones_fluidas {
             state::ease_out_cubic(self.tab_cambio.elapsed().as_secs_f32() / 0.24)
         } else {
@@ -70,6 +70,7 @@ impl eframe::App for FitnessApp {
                 let m_top = self.data.ajustes.margen_superior + 10.0 + (1.0 - trans_t) * 14.0;
                 ui.multiply_opacity(0.35 + 0.65 * trans_t);
                 egui::ScrollArea::vertical()
+                    .id_source(("main_scroll", self.tab as u8))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         egui::Frame::none()
