@@ -3729,13 +3729,13 @@ impl FitnessGlassApp {
             ctx.request_repaint();
         }
 
-        let mt = ctx.input(|i| i.multi_touch());
+let mt = ctx.input(|i| i.multi_touch());
         if let Some(m) = mt {
             if m.zoom_delta.is_finite() && (m.zoom_delta - 1.0).abs() > 0.002 {
                 crop.zoom = (crop.zoom * m.zoom_delta).clamp(1.0, 4.0);
             }
-            if let Some(prev) = crop.ultimo_pinch_pos {
-                let d = m.center_pos - prev;
+            let d = m.translation_delta;
+            if d.x.is_finite() && d.y.is_finite() && d.length_sq() > 0.0 {
                 let w = crop.img_w.max(1) as f32;
                 let h = crop.img_h.max(1) as f32;
                 let vp_side = (screen.width() - 56.0).clamp(220.0, 310.0);
@@ -3745,6 +3745,7 @@ impl FitnessGlassApp {
                 crop.cx -= d.x / (w * scale);
                 crop.cy -= d.y / (h * scale);
             }
+        }
             crop.ultimo_pinch_pos = Some(m.center_pos);
         } else {
             crop.ultimo_pinch_pos = None;
@@ -4049,7 +4050,10 @@ fn android_main(app: AndroidApp) {
     let app_clone = app.clone();
 
     let mut options = eframe::NativeOptions::default();
-    options.android_app = Some(app);
+options.event_loop_builder = Some(Box::new(move |builder| {
+        use eframe::egui_winit::winit::platform::android::EventLoopBuilderExtAndroid;
+        builder.with_android_app(app);
+    }));
     options.renderer = eframe::Renderer::Glow;
 
     let _ = eframe::run_native(
