@@ -13,6 +13,117 @@ pub const DIAS_LARGO: [&str; 7] = [
 pub const DIAS_CORTO: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TemaVisual {
+    #[default]
+    PrismaOscuro,
+    NegroPuro,
+    BlancoPuro,
+    PerlaArena,
+    CieloGlacial,
+    TitanioOscuro,
+    ZafiroNoche,
+    Esmeralda,
+    Carmesi,
+    OroCarbon,
+}
+
+impl TemaVisual {
+    pub fn todos() -> [TemaVisual; 10] {
+        [
+            TemaVisual::PrismaOscuro,
+            TemaVisual::NegroPuro,
+            TemaVisual::BlancoPuro,
+            TemaVisual::PerlaArena,
+            TemaVisual::CieloGlacial,
+            TemaVisual::TitanioOscuro,
+            TemaVisual::ZafiroNoche,
+            TemaVisual::Esmeralda,
+            TemaVisual::Carmesi,
+            TemaVisual::OroCarbon,
+        ]
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            TemaVisual::PrismaOscuro => "Prisma Oscuro",
+            TemaVisual::NegroPuro => "Negro Puro",
+            TemaVisual::BlancoPuro => "Blanco Puro",
+            TemaVisual::PerlaArena => "Perla Arena",
+            TemaVisual::CieloGlacial => "Cielo Glacial",
+            TemaVisual::TitanioOscuro => "Titanio",
+            TemaVisual::ZafiroNoche => "Zafiro Noche",
+            TemaVisual::Esmeralda => "Esmeralda",
+            TemaVisual::Carmesi => "Carmesí",
+            TemaVisual::OroCarbon => "Oro y Carbón",
+        }
+    }
+
+    pub fn etiqueta(self) -> &'static str {
+        match self {
+            TemaVisual::PrismaOscuro => "Logo",
+            TemaVisual::NegroPuro => "AMOLED",
+            TemaVisual::BlancoPuro => "Claro",
+            TemaVisual::PerlaArena => "Claro",
+            TemaVisual::CieloGlacial => "Claro",
+            TemaVisual::TitanioOscuro => "Oscuro",
+            TemaVisual::ZafiroNoche => "Oscuro",
+            TemaVisual::Esmeralda => "Oscuro",
+            TemaVisual::Carmesi => "Oscuro",
+            TemaVisual::OroCarbon => "Oscuro",
+        }
+    }
+
+    pub fn es_claro(self) -> bool {
+        matches!(
+            self,
+            TemaVisual::BlancoPuro | TemaVisual::PerlaArena | TemaVisual::CieloGlacial
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AcentoPersonalizado {
+    #[default]
+    DelTema,
+    Hielo,
+    Violeta,
+    Azul,
+    Esmeralda,
+    Oro,
+    Carmesi,
+    Platino,
+}
+
+impl AcentoPersonalizado {
+    pub fn todos() -> [AcentoPersonalizado; 8] {
+        [
+            AcentoPersonalizado::DelTema,
+            AcentoPersonalizado::Hielo,
+            AcentoPersonalizado::Violeta,
+            AcentoPersonalizado::Azul,
+            AcentoPersonalizado::Esmeralda,
+            AcentoPersonalizado::Oro,
+            AcentoPersonalizado::Carmesi,
+            AcentoPersonalizado::Platino,
+        ]
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            AcentoPersonalizado::DelTema => "Del tema",
+            AcentoPersonalizado::Hielo => "Hielo",
+            AcentoPersonalizado::Violeta => "Violeta",
+            AcentoPersonalizado::Azul => "Azul",
+            AcentoPersonalizado::Esmeralda => "Esmeralda",
+            AcentoPersonalizado::Oro => "Oro",
+            AcentoPersonalizado::Carmesi => "Carmesí",
+            AcentoPersonalizado::Platino => "Platino",
+        }
+    }
+}
+
+// Tipos mantenidos por compatibilidad con data.rs y guardados previos
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TemaAcento {
     #[default]
     #[serde(alias = "CianAurora")]
@@ -23,26 +134,6 @@ pub enum TemaAcento {
     PlatinoPuro,
     #[serde(alias = "AmbarSolar")]
     BronceOscuro,
-}
-
-impl TemaAcento {
-    pub fn todos() -> [TemaAcento; 4] {
-        [
-            TemaAcento::TitanioHielo,
-            TemaAcento::ZafiroProfundo,
-            TemaAcento::PlatinoPuro,
-            TemaAcento::BronceOscuro,
-        ]
-    }
-
-    pub fn nombre(self) -> &'static str {
-        match self {
-            TemaAcento::TitanioHielo => "Titanio Hielo",
-            TemaAcento::ZafiroProfundo => "Zafiro",
-            TemaAcento::PlatinoPuro => "Platino",
-            TemaAcento::BronceOscuro => "Bronce",
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -270,10 +361,13 @@ impl Default for PerfilPersona {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct AjustesApp {
+    pub tema: TemaVisual,
+    pub acento_custom: AcentoPersonalizado,
     pub modo_fondo: ModoFondo,
     pub acento: TemaAcento,
     pub intensidad_cristal: f32,
     pub animaciones_fluidas: bool,
+    pub ahorro_bateria: bool,
     pub descanso_default_secs: u32,
     pub auto_descanso: bool,
     pub mostrar_bienvenida: bool,
@@ -285,10 +379,13 @@ pub struct AjustesApp {
 impl Default for AjustesApp {
     fn default() -> Self {
         Self {
+            tema: TemaVisual::PrismaOscuro,
+            acento_custom: AcentoPersonalizado::DelTema,
             modo_fondo: ModoFondo::Oscuro,
             acento: TemaAcento::TitanioHielo,
-            intensidad_cristal: 0.72,
+            intensidad_cristal: 0.76,
             animaciones_fluidas: true,
+            ahorro_bateria: false,
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
