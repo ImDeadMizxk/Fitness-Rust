@@ -81,7 +81,7 @@ impl TemaAcento {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModoFondo {
     #[default]
-    RustifyOscuro,
+    GlassOscure,
     #[serde(alias = "Oscuro")]
     Obsidiana,
     NegroOled,
@@ -101,7 +101,7 @@ pub enum ModoFondo {
 impl ModoFondo {
     pub fn todos() -> [ModoFondo; 13] {
         [
-            ModoFondo::RustifyOscuro,
+            ModoFondo::GlassOscure,
             ModoFondo::Obsidiana,
             ModoFondo::NegroOled,
             ModoFondo::BlancoCristal,
@@ -119,7 +119,7 @@ impl ModoFondo {
 
     pub fn nombre(self) -> &'static str {
         match self {
-            ModoFondo::RustifyOscuro => "Rustify",
+            ModoFondo::GlassOscure => "Glass Oscure",
             ModoFondo::Obsidiana => "Obsidiana",
             ModoFondo::NegroOled => "Negro OLED",
             ModoFondo::BlancoCristal => "Blanco",
@@ -137,7 +137,7 @@ impl ModoFondo {
 
     pub fn subtitulo(self) -> &'static str {
         match self {
-            ModoFondo::RustifyOscuro => "Carbón cálido",
+            ModoFondo::GlassOscure => "Carbón cálido",
             ModoFondo::Obsidiana => "Carbón sólido",
             ModoFondo::NegroOled => "Negro puro",
             ModoFondo::BlancoCristal => "Claro limpio",
@@ -423,7 +423,7 @@ pub struct AjustesApp {
 impl Default for AjustesApp {
     fn default() -> Self {
         Self {
-            modo_fondo: ModoFondo::RustifyOscuro,
+            modo_fondo: ModoFondo::GlassOscure,
             acento: TemaAcento::DuraznoCalido,
             intensidad_cristal: 0.78,
             escala_texto: 1.0,
