@@ -47,14 +47,26 @@ impl FitnessApp {
 
             if activo {
                 let pill_r = seg_rect.shrink2(egui::vec2(5.0, 6.0));
+                let t_anim = if self.data.ajustes.animaciones_fluidas {
+                    crate::state::ease_out_cubic(self.tab_cambio.elapsed().as_secs_f32() / 0.22)
+                } else {
+                    1.0
+                };
+                if t_anim < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let pill_anim = Rect::from_center_size(
+                    pill_r.center(),
+                    egui::vec2(pill_r.width() * (0.86 + 0.14 * t_anim), pill_r.height()),
+                );
                 painter.rect_filled(
-                    pill_r,
+                    pill_anim,
                     Rounding::same(20.0),
                     Color32::from_rgba_unmultiplied(
                         pal.accent.r(),
                         pal.accent.g(),
                         pal.accent.b(),
-                        if pal.es_claro { 34 } else { 42 },
+                        ((if pal.es_claro { 34.0 } else { 42.0 }) * t_anim) as u8,
                     ),
                 );
                 let dot_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 19.0);
@@ -80,9 +92,7 @@ impl FitnessApp {
             }
 
             if resp.clicked() {
-                self.tab = *tab_id;
-                self.teclado_target = None;
-                self.confirm_borrar_perfil = false;
+                self.cambiar_tab(*tab_id);
             }
         }
 
