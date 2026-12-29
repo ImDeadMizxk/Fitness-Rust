@@ -104,6 +104,7 @@ pub(crate) struct FitnessApp {
     pub(crate) tab: Tab,
     pub(crate) tab_cambio: Instant,
     pub(crate) onboarding_activo: bool,
+    pub(crate) onboarding_nombre: String,
     pub(crate) dia_sel_dias: usize,
     pub(crate) dia_sel_entreno: usize,
     pub(crate) entreno: EntrenoState,
@@ -281,6 +282,7 @@ impl FitnessApp {
             tab: Tab::Inicio,
             tab_cambio: Instant::now(),
             onboarding_activo,
+            onboarding_nombre: String::new(),
             dia_sel_dias: hoy_idx,
             dia_sel_entreno: hoy_idx,
             entreno: EntrenoState::new(hoy_idx),
@@ -563,6 +565,7 @@ impl FitnessApp {
         self.dia_sel_entreno = hoy_idx;
         self.entreno = EntrenoState::new(hoy_idx);
         self.onboarding_activo = true;
+        self.onboarding_nombre.clear();
         self.preparar_ejercicio_entreno();
         self.marcar_cambios(true);
         self.mostrar_toast("Todos los ajustes y datos fueron restablecidos", false);
