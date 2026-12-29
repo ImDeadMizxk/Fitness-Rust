@@ -1,6 +1,6 @@
 use crate::data;
 use crate::models::{DIAS_CORTO, DIAS_LARGO};
-use crate::state::{ancho_pill, FitnessApp, TecladoTarget};
+use crate::state::{ancho_pill, FitnessApp};
 use crate::theme::{self, Palette};
 use eframe::egui;
 
@@ -32,7 +32,6 @@ impl FitnessApp {
                 }
                 if resp.clicked() {
                     self.dia_sel_dias = d;
-                    self.teclado_target = None;
                 }
             }
         });
@@ -41,7 +40,6 @@ impl FitnessApp {
 
         let d = self.dia_sel_dias;
         let mut changed = false;
-        let mut abrir_teclado = false;
         let mut quitar_id: Option<u32> = None;
         let mut mover: Option<(usize, isize)> = None;
         let mut agregar_id: Option<u32> = None;
@@ -71,32 +69,18 @@ impl FitnessApp {
 
             if dia_mut.activo {
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let tw = (ui.available_width() - 86.0).max(120.0);
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut dia_mut.nombre_rutina)
-                                .desired_width(tw)
-                                .font(theme::font_reg(pal.fs(14.0)))
-                                .hint_text("Nombre de la rutina"),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    if theme::boton_pill(
-                        ui,
-                        pal,
-                        "Teclado",
-                        34.0,
-                        78.0,
-                        self.teclado_target == Some(TecladoTarget::RutinaDia(d)),
+                let tw = ui.available_width();
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut dia_mut.nombre_rutina)
+                            .desired_width(tw)
+                            .font(theme::font_reg(pal.fs(14.0)))
+                            .hint_text("Nombre de la rutina"),
                     )
-                    .clicked()
-                    {
-                        abrir_teclado = true;
-                    }
-                });
+                    .changed()
+                {
+                    changed = true;
+                }
 
                 ui.add_space(12.0);
                 ui.label(theme::rich_bold(
@@ -160,13 +144,6 @@ impl FitnessApp {
             let dst = (pos as isize + delta).clamp(0, list.len().saturating_sub(1) as isize) as usize;
             list.swap(pos, dst);
             changed = true;
-        }
-        if abrir_teclado {
-            self.teclado_target = if self.teclado_target == Some(TecladoTarget::RutinaDia(d)) {
-                None
-            } else {
-                Some(TecladoTarget::RutinaDia(d))
-            };
         }
 
         if self.data.perfiles[p_idx].plan_semanal[d].activo {
