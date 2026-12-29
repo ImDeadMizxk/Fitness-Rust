@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
 import android.net.Uri;
@@ -43,11 +44,13 @@ public class MainActivity extends NativeActivity {
     private static final String FILE_TMP = "picked_avatar_tmp.jpg";
     private static final String FILE_READY = "picked_avatar_ready.jpg";
     private static final String FILE_ERR = "picked_avatar.err";
-    private static final String FILE_TXT_TMP = "picked_text_tmp.txt";
-    private static final String FILE_TXT_READY = "picked_text_ready.txt";
+
+    private static final String FILE_TEXT_TMP = "input_text_tmp.txt";
+    private static final String FILE_TEXT_READY = "input_text_ready.txt";
+
     private static final int MAX_DIM_PREVIEW = 1024;
 
-    private AlertDialog activeTextDialog = null;
+    private AlertDialog dialogTexto = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,138 +64,173 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    private int dp(int v) {
-        return (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                v,
-                getResources().getDisplayMetrics()
-        );
+    @Override
+    protected void onDestroy() {
+        cerrarDialogoTexto();
+        super.onDestroy();
     }
 
-    // Llamado desde Rust vía JNI: abre un cuadro nativo oscuro con el teclado real del teléfono
-    public void solicitarTextoNativo(String titulo, String hint, String actual, String tag) {
-        final String fTitulo = titulo != null ? titulo : "Escribir texto";
-        final String fHint = hint != null ? hint : "";
-        final String fActual = actual != null ? actual : "";
-        final String fTag = tag != null ? tag : "";
+    private void cerrarDialogoTexto() {
+        try {
+            if (dialogTexto != null && dialogTexto.isShowing()) {
+                dialogTexto.dismiss();
+            }
+        } catch (Throwable ignored) {
+        }
+        dialogTexto = null;
+    }
 
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    // Llamado desde Rust vía JNI para abrir el teclado real de Android sin teclados falsos en la app
+    public void solicitarTexto(
+            final String tag,
+            final String titulo,
+            final String valorInicial,
+            final int maxLen,
+            final boolean esNombre
+    ) {
         runOnUiThread(() -> {
-            try {
-                if (activeTextDialog != null && activeTextDialog.isShowing()) {
-                    activeTextDialog.dismiss();
+            if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) {
+                return;
+            }
+            cerrarDialogoTexto();
+
+            final int limite = Math.max(1, Math.min(maxLen, 120));
+
+            TextView titleView = new TextView(this);
+            titleView.setText(titulo == null ? "Editar texto" : titulo);
+            titleView.setTextColor(0xFFF2F3F6);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+            titleView.setTypeface(Typeface.DEFAULT_BOLD);
+            titleView.setPadding(dp(22), dp(20), dp(22), dp(8));
+
+            LinearLayout container = new LinearLayout(this);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setPadding(dp(20), dp(6), dp(20), dp(8));
+
+            final EditText input = new EditText(this);
+            input.setSingleLine(true);
+            int flags = InputType.TYPE_CLASS_TEXT;
+            if (esNombre) {
+                flags |= InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+            } else {
+                flags |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            }
+            input.setInputType(flags);
+            input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limite)});
+            input.setTextColor(0xFFF2F3F6);
+            input.setHintTextColor(0xFF8C92A0);
+            input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            input.setHint(esNombre ? "Ej. Alex" : "Escribe aquí...");
+            input.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            GradientDrawable inputBg = new GradientDrawable();
+            inputBg.setColor(0xFF1E2025);
+            inputBg.setCornerRadius(dp(14));
+            inputBg.setStroke(dp(1), 0xFF474C58);
+            input.setBackground(inputBg);
+
+            String inicial = valorInicial == null ? "" : valorInicial;
+            input.setText(inicial);
+            input.setSelection(input.getText().length());
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            container.addView(input, lp);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder(
+                    this, android.R.style.Theme_Material_Dialog_Alert);
+            builder.setCustomTitle(titleView);
+            builder.setView(container);
+            builder.setNegativeButton("Cancelar", (d, w) -> d.dismiss());
+            builder.setPositiveButton("Aceptar", (d, w) -> {
+                String txt = input.getText() == null ? "" : input.getText().toString();
+                escribirTextoEntrada(tag, txt);
+            });
+
+            final AlertDialog dialog = builder.create();
+            dialogTexto = dialog;
+
+            input.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    String txt = input.getText() == null ? "" : input.getText().toString();
+                    escribirTextoEntrada(tag, txt);
+                    dialog.dismiss();
+                    return true;
+                }
+                return false;
+            });
+
+            dialog.setOnShowListener(d -> {
+                Window win = dialog.getWindow();
+                if (win != null) {
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(0xFF2B2E36);
+                    bg.setCornerRadius(dp(20));
+                    bg.setStroke(dp(1), 0xFF444854);
+                    win.setBackgroundDrawable(bg);
+                    win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
                 }
 
-                LinearLayout root = new LinearLayout(this);
-                root.setOrientation(LinearLayout.VERTICAL);
-                root.setPadding(dp(20), dp(18), dp(20), dp(6));
+                Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (pos != null) {
+                    pos.setTextColor(0xFFF0A67D);
+                    pos.setTypeface(Typeface.DEFAULT_BOLD);
+                    pos.setAllCaps(false);
+                }
+                Button neg = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+                if (neg != null) {
+                    neg.setTextColor(0xFFAEB3BE);
+                    neg.setAllCaps(false);
+                }
 
-                TextView titleView = new TextView(this);
-                titleView.setText(fTitulo);
-                titleView.setTextColor(0xFFF2F3F6);
-                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-                titleView.setTypeface(null, android.graphics.Typeface.BOLD);
-                titleView.setPadding(0, 0, 0, dp(12));
-                root.addView(titleView);
-
-                final EditText edit = new EditText(this);
-                edit.setText(fActual);
-                edit.setHint(fHint);
-                edit.setTextColor(0xFFF2F3F6);
-                edit.setHintTextColor(0xFF8A909E);
-                edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                edit.setSingleLine(true);
-                edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
-                edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(42)});
-                boolean esNombre = fTag.contains("nombre");
-                int flags = esNombre
-                        ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-                        : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-                edit.setInputType(flags);
-
-                GradientDrawable inputBg = new GradientDrawable();
-                inputBg.setColor(0xFF1E2025);
-                inputBg.setCornerRadius(dp(14));
-                inputBg.setStroke(dp(1), 0xFF454954);
-                edit.setBackground(inputBg);
-                edit.setPadding(dp(14), dp(12), dp(14), dp(12));
-                edit.setSelection(edit.getText().length());
-                root.addView(edit);
-
-                AlertDialog.Builder builder = new AlertDialog.Builder(
-                        this,
-                        android.R.style.Theme_DeviceDefault_Dialog_Alert
-                );
-                builder.setView(root);
-                builder.setPositiveButton("Aceptar", (d, which) -> {
-                    String val = edit.getText() != null ? edit.getText().toString() : "";
-                    guardarTextoResultado(fTag, val);
-                });
-                builder.setNegativeButton("Cancelar", (d, which) -> d.dismiss());
-
-                final AlertDialog dialog = builder.create();
-                activeTextDialog = dialog;
-
-                dialog.setOnShowListener(di -> {
+                input.requestFocus();
+                input.post(() -> {
                     try {
-                        Window w = dialog.getWindow();
-                        if (w != null) {
-                            GradientDrawable cardBg = new GradientDrawable();
-                            cardBg.setColor(0xFF282B33);
-                            cardBg.setCornerRadius(dp(20));
-                            cardBg.setStroke(dp(1), 0xFF444854);
-                            w.setBackgroundDrawable(cardBg);
-                            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
                         }
-                        Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                        Button neg = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-                        if (pos != null) {
-                            pos.setTextColor(0xFFF0A67D);
-                            pos.setAllCaps(false);
-                            pos.setTypeface(null, android.graphics.Typeface.BOLD);
-                        }
-                        if (neg != null) {
-                            neg.setTextColor(0xFFAEB3BE);
-                            neg.setAllCaps(false);
-                        }
-                        edit.requestFocus();
-                        edit.postDelayed(() -> {
-                            try {
-                                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                                if (imm != null) {
-                                    imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
-                                }
-                            } catch (Throwable ignored) {
-                            }
-                        }, 120);
                     } catch (Throwable ignored) {
                     }
                 });
+            });
 
-                edit.setOnEditorActionListener((v, actionId, event) -> {
-                    if (actionId == EditorInfo.IME_ACTION_DONE) {
-                        String val = edit.getText() != null ? edit.getText().toString() : "";
-                        guardarTextoResultado(fTag, val);
-                        dialog.dismiss();
-                        return true;
+            dialog.setOnDismissListener(d -> {
+                try {
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
                     }
-                    return false;
-                });
+                } catch (Throwable ignored) {
+                }
+                if (dialogTexto == dialog) {
+                    dialogTexto = null;
+                }
+            });
 
-                dialog.show();
-            } catch (Throwable ignored) {
-            }
+            dialog.show();
         });
     }
 
-    private void guardarTextoResultado(String tag, String texto) {
+    private void escribirTextoEntrada(String tag, String valor) {
         try {
-            String safeTag = tag.replace('\n', ' ').replace('\r', ' ').trim();
-            String safeTxt = texto.replace('\n', ' ').replace('\r', ' ');
+            String safeTag = (tag == null ? "" : tag).replace('\n', ' ').replace('\r', ' ').trim();
+            String safeVal = (valor == null ? "" : valor).replace('\n', ' ').replace('\r', ' ');
+            String payload = safeTag + "\n" + safeVal;
+
             File dir = getFilesDir();
-            File tmp = new File(dir, FILE_TXT_TMP);
-            File ready = new File(dir, FILE_TXT_READY);
+            File tmp = new File(dir, FILE_TEXT_TMP);
+            File ready = new File(dir, FILE_TEXT_READY);
             try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write((safeTag + "\n" + safeTxt).getBytes(StandardCharsets.UTF_8));
+                out.write(payload.getBytes(StandardCharsets.UTF_8));
                 out.flush();
             }
             if (ready.exists()) {
@@ -205,7 +243,7 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    // Llamado desde Rust vía JNI al tocar "Elegir de galería" o el avatar
+    // Llamado desde Rust vía JNI al tocar "Elegir foto" o el avatar
     public void solicitarGaleria() {
         runOnUiThread(() -> {
             limpiarArchivo(FILE_ERR);
