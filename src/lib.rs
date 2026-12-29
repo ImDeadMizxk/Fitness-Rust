@@ -3418,10 +3418,66 @@ impl FitnessGlassApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                         for tema in TemaAcento::todos() {
-                            if accent_swatch(ui, p, tema, self.data.ajustes.acento == tema, animar)
-                                .clicked()
-                            {
+                            let sel = self.data.ajustes.acento == tema;
+                            let col = accent_swatch(tema, p.es_claro);
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                            let c = r.center();
+                            if sel {
+                                ui.painter().circle_stroke(
+                                    c,
+                                    17.0,
+                                    Stroke::new(2.2, p.text_primary),
+                                );
+                            }
+                            ui.painter()
+                                .circle_filled(c, if sel { 12.5 } else { 14.5 }, col);
+                            if !sel {
+                                ui.painter().circle_stroke(
+                                    c,
+                                    14.5,
+                                    Stroke::new(1.0, p.glass_rim_bottom),
+                                );
+                            }
+                            if resp.clicked() {
                                 self.data.ajustes.acento = tema;
+                                cambio = true;
+                            }
+                        }
+                    });
+
+                    ui.add_space(10.0);
+                    ui.label(rich_reg("Fondo", p.fs(12.2), p.text_secondary));
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        for modo in ModoFondo::todos() {
+                            let sel = self.data.ajustes.modo_fondo == modo;
+                            let (c1, c2, c3) = fondo_swatch(modo);
+                            let (r, resp) =
+                                ui.allocate_exact_size(egui::vec2(52.0, 34.0), Sense::click());
+                            let rnd = Rounding::same(10.0);
+                            ui.painter().rect_filled(r, rnd, c1);
+                            ui.painter().circle_filled(
+                                egui::pos2(r.left() + 18.0, r.center().y),
+                                9.0,
+                                c2,
+                            );
+                            ui.painter().circle_filled(
+                                egui::pos2(r.right() - 18.0, r.center().y),
+                                9.0,
+                                c3,
+                            );
+                            ui.painter().rect_stroke(
+                                r,
+                                rnd,
+                                Stroke::new(
+                                    if sel { 2.2 } else { 1.0 },
+                                    if sel { p.accent } else { p.glass_rim_bottom },
+                                ),
+                            );
+                            if resp.clicked() {
+                                self.data.ajustes.modo_fondo = modo;
                                 cambio = true;
                             }
                         }
@@ -4068,12 +4124,13 @@ impl FitnessGlassApp {
                         );
                         ui.painter()
                             .image(crop.tex.id(), view_r, uv, Color32::WHITE);
-                        dibujar_mascara_circular_recorte(
+                            dibujar_mascara_circular_recorte(
                             ui.painter(),
                             view_r,
-                            view_r.center(),
                             side_px * 0.5 - 8.0,
-                            p,
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 155),
+                            p.accent,
+                            crop.arrastrando,
                         );
 
                         ui.add_space(10.0);
