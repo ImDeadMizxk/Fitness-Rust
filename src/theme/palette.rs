@@ -145,9 +145,11 @@ pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
     }
 }
 
+pub const AVATAR_TONES_COUNT: usize = 16;
+
 pub fn avatar_tone(idx: usize, claro: bool) -> (Color32, Color32, Color32) {
     if claro {
-        const TONES: [(Color32, Color32, Color32); 8] = [
+        const TONES: [(Color32, Color32, Color32); AVATAR_TONES_COUNT] = [
             (Color32::from_rgb(204, 108, 62), Color32::from_rgb(248, 230, 218), Color32::from_rgb(112, 52, 22)),
             (Color32::from_rgb(36, 104, 180), Color32::from_rgb(220, 234, 248), Color32::from_rgb(20, 52, 92)),
             (Color32::from_rgb(96, 68, 180), Color32::from_rgb(232, 226, 248), Color32::from_rgb(52, 34, 108)),
@@ -156,10 +158,19 @@ pub fn avatar_tone(idx: usize, claro: bool) -> (Color32, Color32, Color32) {
             (Color32::from_rgb(176, 48, 76), Color32::from_rgb(248, 224, 230), Color32::from_rgb(104, 26, 46)),
             (Color32::from_rgb(16, 128, 148), Color32::from_rgb(216, 240, 245), Color32::from_rgb(12, 72, 86)),
             (Color32::from_rgb(172, 118, 32), Color32::from_rgb(248, 236, 214), Color32::from_rgb(96, 62, 14)),
+            // 8 nuevos tonos de aro
+            (Color32::from_rgb(198, 66, 44), Color32::from_rgb(248, 228, 224), Color32::from_rgb(112, 32, 18)),
+            (Color32::from_rgb(178, 56, 126), Color32::from_rgb(248, 224, 238), Color32::from_rgb(102, 24, 68)),
+            (Color32::from_rgb(48, 76, 206), Color32::from_rgb(224, 230, 250), Color32::from_rgb(22, 40, 120)),
+            (Color32::from_rgb(14, 140, 122), Color32::from_rgb(216, 244, 238), Color32::from_rgb(10, 76, 66)),
+            (Color32::from_rgb(86, 148, 24), Color32::from_rgb(230, 244, 216), Color32::from_rgb(46, 84, 12)),
+            (Color32::from_rgb(148, 116, 26), Color32::from_rgb(246, 240, 218), Color32::from_rgb(84, 64, 12)),
+            (Color32::from_rgb(124, 58, 178), Color32::from_rgb(238, 224, 248), Color32::from_rgb(66, 28, 102)),
+            (Color32::from_rgb(46, 52, 64), Color32::from_rgb(228, 232, 238), Color32::from_rgb(22, 26, 34)),
         ];
         TONES[idx % TONES.len()]
     } else {
-        const TONES: [(Color32, Color32, Color32); 8] = [
+        const TONES: [(Color32, Color32, Color32); AVATAR_TONES_COUNT] = [
             (Color32::from_rgb(240, 166, 125), Color32::from_rgb(52, 42, 38), Color32::from_rgb(252, 242, 236)),
             (Color32::from_rgb(126, 189, 245), Color32::from_rgb(32, 42, 56), Color32::from_rgb(236, 244, 252)),
             (Color32::from_rgb(174, 142, 246), Color32::from_rgb(40, 34, 56), Color32::from_rgb(240, 236, 252)),
@@ -168,6 +179,15 @@ pub fn avatar_tone(idx: usize, claro: bool) -> (Color32, Color32, Color32) {
             (Color32::from_rgb(234, 110, 132), Color32::from_rgb(52, 30, 36), Color32::from_rgb(250, 236, 240)),
             (Color32::from_rgb(86, 204, 224), Color32::from_rgb(26, 44, 50), Color32::from_rgb(232, 248, 252)),
             (Color32::from_rgb(234, 188, 102), Color32::from_rgb(50, 42, 28), Color32::from_rgb(250, 244, 232)),
+            // 8 nuevos tonos de aro
+            (Color32::from_rgb(246, 122, 98), Color32::from_rgb(54, 34, 30), Color32::from_rgb(252, 238, 234)),
+            (Color32::from_rgb(240, 134, 186), Color32::from_rgb(52, 32, 44), Color32::from_rgb(252, 236, 246)),
+            (Color32::from_rgb(104, 142, 255), Color32::from_rgb(30, 36, 58), Color32::from_rgb(236, 240, 254)),
+            (Color32::from_rgb(92, 218, 192), Color32::from_rgb(24, 46, 42), Color32::from_rgb(232, 250, 246)),
+            (Color32::from_rgb(162, 224, 96), Color32::from_rgb(36, 48, 26), Color32::from_rgb(240, 252, 232)),
+            (Color32::from_rgb(228, 198, 118), Color32::from_rgb(48, 44, 28), Color32::from_rgb(250, 246, 234)),
+            (Color32::from_rgb(198, 126, 246), Color32::from_rgb(44, 30, 56), Color32::from_rgb(246, 236, 252)),
+            (Color32::from_rgb(244, 246, 250), Color32::from_rgb(42, 45, 52), Color32::from_rgb(255, 255, 255)),
         ];
         TONES[idx % TONES.len()]
     }
