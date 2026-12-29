@@ -6,13 +6,39 @@ use eframe::egui::{
 use std::f32::consts::{PI, TAU};
 
 const ROBOTO_REGULAR: &[u8] = include_bytes!("fonts/Roboto-Regular.ttf");
-const ROBOTO_MEDIUM: &[u8] = include_bytes!("fonts/Roboto-Medium.ttf");
 const ROBOTO_BOLD: &[u8] = include_bytes!("fonts/Roboto-Bold.ttf");
 const LOGO_RGBA_256: &[u8] = include_bytes!("app_logo_256.rgba");
 const LOGO_DIM: usize = 256;
 
-const FAM_MED: &str = "roboto_medium";
 const FAM_BOLD: &str = "roboto_bold";
+
+#[inline]
+fn snap_font_pt(size: f32) -> f32 {
+    let s = size.clamp(11.0, 52.0);
+    if s <= 11.5 {
+        11.0
+    } else if s <= 12.8 {
+        12.0
+    } else if s <= 14.8 {
+        14.0
+    } else if s <= 17.5 {
+        16.0
+    } else if s <= 21.5 {
+        20.0
+    } else if s <= 26.0 {
+        24.0
+    } else if s <= 34.0 {
+        28.0
+    } else {
+        48.0
+    }
+}
+
+#[inline]
+pub fn snap_pos(painter: &egui::Painter, pos: Pos2) -> Pos2 {
+    let ppp = painter.ctx().pixels_per_point().max(1.0);
+    egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp)
+}
 
 pub fn configurar_fuentes(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -22,33 +48,22 @@ pub fn configurar_fuentes(ctx: &egui::Context) {
         FontData::from_static(ROBOTO_REGULAR),
     );
     fonts.font_data.insert(
-        FAM_MED.to_owned(),
-        FontData::from_static(ROBOTO_MEDIUM),
-    );
-    fonts.font_data.insert(
         FAM_BOLD.to_owned(),
         FontData::from_static(ROBOTO_BOLD),
     );
 
-    // Mantiene los glifos de respaldo por defecto detrás de Roboto
     let mut prop_fallbacks = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    prop_fallbacks.retain(|n| n != "roboto_regular" && n != FAM_MED && n != FAM_BOLD);
+    prop_fallbacks.retain(|n| n != "roboto_regular" && n != FAM_BOLD);
 
     let mut reg_stack = vec!["roboto_regular".to_owned()];
     reg_stack.extend(prop_fallbacks.iter().cloned());
     fonts.families.insert(FontFamily::Proportional, reg_stack);
 
-    let mut med_stack = vec![FAM_MED.to_owned(), "roboto_regular".to_owned()];
-    med_stack.extend(prop_fallbacks.iter().cloned());
-    fonts
-        .families
-        .insert(FontFamily::Name(FAM_MED.into()), med_stack);
-
-    let mut bold_stack = vec![FAM_BOLD.to_owned(), FAM_MED.to_owned(), "roboto_regular".to_owned()];
+    let mut bold_stack = vec![FAM_BOLD.to_owned(), "roboto_regular".to_owned()];
     bold_stack.extend(prop_fallbacks);
     fonts
         .families
@@ -67,17 +82,18 @@ pub fn cargar_textura_logo(ctx: &egui::Context) -> Option<TextureHandle> {
 
 #[inline]
 pub fn font_reg(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Proportional)
+    FontId::new(snap_font_pt(size), FontFamily::Proportional)
 }
 
 #[inline]
 pub fn font_med(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_MED.into()))
+    // Reutiliza Roboto Regular para reducir el atlas y evitar sangrado de glifos en Android
+    font_reg(size)
 }
 
 #[inline]
 pub fn font_bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_BOLD.into()))
+    FontId::new(snap_font_pt(size), FontFamily::Name(FAM_BOLD.into()))
 }
 
 #[inline]
@@ -130,7 +146,6 @@ pub fn accent_swatch(tema: TemaAcento, claro: bool) -> Color32 {
 }
 
 pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
-    // (fondo base, tarjeta, borde)
     match modo {
         ModoFondo::Obsidiana => (
             Color32::from_rgb(8, 11, 17),
@@ -176,7 +191,6 @@ pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
 }
 
 pub fn avatar_tone(idx: usize, claro: bool) -> (Color32, Color32, Color32) {
-    // (borde, relleno, letra)
     if claro {
         const TONES: [(Color32, Color32, Color32); 6] = [
             (Color32::from_rgb(48, 110, 178), Color32::from_rgb(220, 234, 248), Color32::from_rgb(22, 52, 92)),
@@ -247,7 +261,7 @@ pub struct Palette {
 impl Palette {
     #[inline]
     pub fn fs(&self, base: f32) -> f32 {
-        (base * self.escala_texto).clamp(8.5, 56.0)
+        snap_font_pt(base * self.escala_texto)
     }
 
     pub fn from_ajustes(ajustes: &AjustesApp) -> Self {
@@ -341,9 +355,9 @@ impl Palette {
         };
 
         if es_claro {
-            let a_card = (158.0 + inten * 74.0) as u8;
-            let a_elev = (194.0 + inten * 52.0) as u8;
-            let a_hero = (182.0 + inten * 58.0) as u8;
+            let a_card = (172.0 + inten * 64.0) as u8;
+            let a_elev = (204.0 + inten * 46.0) as u8;
+            let a_hero = (192.0 + inten * 52.0) as u8;
 
             Self {
                 es_claro,
@@ -355,19 +369,19 @@ impl Palette {
                     accent.r(),
                     accent.g(),
                     accent.b(),
-                    (36.0 * c_alpha_mul) as u8,
+                    (34.0 * c_alpha_mul) as u8,
                 ),
                 caustic_b: Color32::from_rgba_unmultiplied(
                     c_aux.r(),
                     c_aux.g(),
                     c_aux.b(),
-                    (52.0 * c_alpha_mul) as u8,
+                    (48.0 * c_alpha_mul) as u8,
                 ),
                 caustic_c: Color32::from_rgba_unmultiplied(
                     152,
                     126,
                     220,
-                    (24.0 * c_alpha_mul) as u8,
+                    (22.0 * c_alpha_mul) as u8,
                 ),
                 dot_grid: Color32::from_rgba_unmultiplied(40, 56, 82, 14),
 
@@ -375,26 +389,26 @@ impl Palette {
                 glass_fill_elevated: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, a_elev),
                 glass_fill_hero: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, a_hero),
                 glass_surface_subtle: Color32::from_rgba_unmultiplied(28, 42, 66, 14),
-                dock_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 232),
-                input_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 224),
+                dock_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 238),
+                input_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 230),
 
-                glass_rim_top: Color32::from_rgba_unmultiplied(255, 255, 255, 228),
+                glass_rim_top: Color32::from_rgba_unmultiplied(255, 255, 255, 210),
                 glass_rim_side: Color32::from_rgba_unmultiplied(36, 52, 78, 30),
                 glass_rim_bottom: Color32::from_rgba_unmultiplied(36, 52, 78, 22),
-                glass_highlight: Color32::from_rgba_unmultiplied(255, 255, 255, 240),
-                glass_sheen_top: Color32::from_rgba_unmultiplied(255, 255, 255, 86),
-                glass_shadow: Color32::from_rgba_unmultiplied(24, 38, 62, 24),
-                glass_shadow_soft: Color32::from_rgba_unmultiplied(24, 38, 62, 14),
-                glass_shadow_deep: Color32::from_rgba_unmultiplied(24, 38, 62, 34),
+                glass_highlight: Color32::from_rgba_unmultiplied(255, 255, 255, 215),
+                glass_sheen_top: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                glass_shadow: Color32::from_rgba_unmultiplied(24, 38, 62, 22),
+                glass_shadow_soft: Color32::from_rgba_unmultiplied(24, 38, 62, 12),
+                glass_shadow_deep: Color32::from_rgba_unmultiplied(24, 38, 62, 32),
 
                 text_primary: Color32::from_rgb(16, 22, 34),
                 text_secondary: Color32::from_rgb(68, 82, 102),
-                text_muted: Color32::from_rgb(112, 126, 146),
+                text_muted: Color32::from_rgb(108, 122, 142),
 
                 accent,
                 accent_soft,
-                accent_glow: Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 30),
-                accent_line: Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120),
+                accent_glow: Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 28),
+                accent_line: Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 118),
                 on_accent,
 
                 success: Color32::from_rgb(20, 138, 96),
@@ -402,9 +416,9 @@ impl Palette {
                 danger: Color32::from_rgb(186, 54, 72),
             }
         } else {
-            let a_card = (128.0 + inten * 64.0) as u8;
-            let a_elev = (158.0 + inten * 66.0) as u8;
-            let a_hero = (142.0 + inten * 64.0) as u8;
+            let a_card = (138.0 + inten * 58.0) as u8;
+            let a_elev = (166.0 + inten * 62.0) as u8;
+            let a_hero = (150.0 + inten * 60.0) as u8;
 
             Self {
                 es_claro,
@@ -451,19 +465,19 @@ impl Palette {
                     a_hero,
                 ),
                 glass_surface_subtle: Color32::from_rgba_unmultiplied(255, 255, 255, 11),
-                dock_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 232),
+                dock_fill: Color32::from_rgba_unmultiplied(cb.0, cb.1, cb.2, 236),
                 input_fill: Color32::from_rgba_unmultiplied(
                     cb.0.saturating_sub(4),
                     cb.1.saturating_sub(4),
                     cb.2.saturating_sub(4),
-                    205,
+                    212,
                 ),
 
                 glass_rim_top: Color32::from_rgba_unmultiplied(
                     228,
                     238,
                     252,
-                    (46.0 + inten * 38.0) as u8,
+                    (46.0 + inten * 36.0) as u8,
                 ),
                 glass_rim_side: Color32::from_rgba_unmultiplied(
                     156,
@@ -476,17 +490,17 @@ impl Palette {
                     245,
                     250,
                     255,
-                    (66.0 + inten * 58.0) as u8,
+                    (62.0 + inten * 52.0) as u8,
                 ),
                 glass_sheen_top: Color32::from_rgba_unmultiplied(
                     234,
                     244,
                     255,
-                    (9.0 + inten * 11.0) as u8,
+                    (8.0 + inten * 9.0) as u8,
                 ),
-                glass_shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 92),
-                glass_shadow_soft: Color32::from_rgba_unmultiplied(0, 0, 0, 48),
-                glass_shadow_deep: Color32::from_rgba_unmultiplied(0, 0, 0, 134),
+                glass_shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+                glass_shadow_soft: Color32::from_rgba_unmultiplied(0, 0, 0, 46),
+                glass_shadow_deep: Color32::from_rgba_unmultiplied(0, 0, 0, 130),
 
                 text_primary: Color32::from_rgb(242, 245, 250),
                 text_secondary: Color32::from_rgb(168, 180, 198),
@@ -514,16 +528,16 @@ pub fn aplicar_estilo_global(ctx: &egui::Context, pal: &Palette) {
 
     style
         .text_styles
-        .insert(TextStyle::Body, font_reg(pal.fs(13.5)));
+        .insert(TextStyle::Body, font_reg(pal.fs(14.0)));
     style
         .text_styles
-        .insert(TextStyle::Button, font_med(pal.fs(13.0)));
+        .insert(TextStyle::Button, font_reg(pal.fs(12.0)));
     style
         .text_styles
         .insert(TextStyle::Small, font_reg(pal.fs(11.0)));
     style
         .text_styles
-        .insert(TextStyle::Heading, font_bold(pal.fs(22.0)));
+        .insert(TextStyle::Heading, font_bold(pal.fs(24.0)));
 
     let mut visuals = if pal.es_claro {
         egui::Visuals::light()
@@ -627,7 +641,6 @@ pub fn dibujar_fondo_liquid(
     let h = rect.height();
     let r_base = w.max(h) * 0.56;
 
-    // 3 cáusticas suaves (40% menos sobreposición GPU manteniendo el look líquido)
     if !(modo == ModoFondo::NegroOled && !animar) {
         let p1 = egui::pos2(
             rect.left() + w * (0.20 + 0.14 * (t * 0.15).sin()),
@@ -647,7 +660,6 @@ pub fn dibujar_fondo_liquid(
         dibujar_glow_radial(painter, p3, r_base * 0.84, pal.caustic_c);
     }
 
-    // Malla ultra ligera con rectángulos 1.6x1.6 px (2 triángulos por punto)
     if pal.dot_grid.a() > 0 {
         let step = 48.0;
         let mut x = rect.left() + 20.0;
@@ -665,8 +677,7 @@ pub fn dibujar_fondo_liquid(
         }
     }
 
-    // Haz superior suave de estudio sobre vidrio
-    let sheen_alpha = if pal.es_claro { 24 } else { 6 };
+    let sheen_alpha = if pal.es_claro { 20 } else { 6 };
     let sheen_col = if pal.es_claro {
         Color32::from_rgba_unmultiplied(255, 255, 255, sheen_alpha)
     } else {
@@ -796,7 +807,7 @@ pub fn glass_card_custom<R>(
     let rect = inner.response.rect;
     let r = Rounding::same(rounding);
 
-    let mut bg = Vec::with_capacity(6);
+    let mut bg = Vec::with_capacity(5);
     bg.push(Shape::rect_filled(
         rect.translate(egui::vec2(0.0, 8.0)).expand(1.5),
         Rounding::same(rounding + 1.5),
@@ -809,24 +820,26 @@ pub fn glass_card_custom<R>(
     ));
     bg.push(Shape::rect_filled(rect, r, fill));
 
-    let lip_h = (rect.height() * 0.28).min(22.0);
-    let top_lip = Rect::from_min_max(
-        rect.left_top() + egui::vec2(1.5, 1.2),
-        egui::pos2(rect.right() - 1.5, rect.top() + lip_h),
-    );
-    bg.push(Shape::rect_filled(
-        top_lip,
-        Rounding {
-            nw: (rounding - 1.5).max(0.0),
-            ne: (rounding - 1.5).max(0.0),
-            sw: 4.0,
-            se: 4.0,
-        },
-        pal.glass_sheen_top,
-    ));
+    if !pal.es_claro {
+        let lip_h = (rect.height() * 0.20).min(16.0);
+        let top_lip = Rect::from_min_max(
+            rect.left_top() + egui::vec2(1.5, 1.2),
+            egui::pos2(rect.right() - 1.5, rect.top() + lip_h),
+        );
+        bg.push(Shape::rect_filled(
+            top_lip,
+            Rounding {
+                nw: (rounding - 1.5).max(0.0),
+                ne: (rounding - 1.5).max(0.0),
+                sw: 4.0,
+                se: 4.0,
+            },
+            pal.glass_sheen_top,
+        ));
+    }
 
     if with_sheen {
-        let a = if pal.es_claro { 52 } else { 18 };
+        let a = if pal.es_claro { 42 } else { 16 };
         if let Some(glint) = glint_diagonal_shape(rect, time, a, 6.4) {
             bg.push(glint);
         }
@@ -841,7 +854,7 @@ pub fn glass_card_custom<R>(
             egui::pos2(rect.left() + inset, rect.top() + 0.8),
             egui::pos2(rect.right() - inset, rect.top() + 0.8),
         ],
-        Stroke::new(1.25, pal.glass_highlight),
+        Stroke::new(1.2, pal.glass_highlight),
     ));
     fg.push(Shape::line_segment(
         [
@@ -865,7 +878,7 @@ pub fn badge_pill(ui: &mut egui::Ui, pal: &Palette, text: &str, fg: Color32, bg:
         ))
         .inner_margin(Margin::symmetric(9.0, 3.0))
         .show(ui, |ui| {
-            ui.label(rich_bold(text, pal.fs(10.0), fg));
+            ui.label(rich_bold(text, pal.fs(11.0), fg));
         });
 }
 
@@ -883,7 +896,7 @@ pub fn boton_cristal(
         resp.is_pointer_button_down_on(),
         0.09,
     );
-    let draw_rect = rect.shrink(press_t * 1.8);
+    let draw_rect = rect.shrink(press_t * 1.5);
     let painter = ui.painter();
     let r = Rounding::same((alto * 0.36).min(15.0));
 
@@ -895,7 +908,7 @@ pub fn boton_cristal(
         };
         (
             base,
-            Color32::from_rgba_unmultiplied(255, 255, 255, if pal.es_claro { 120 } else { 165 }),
+            Color32::from_rgba_unmultiplied(255, 255, 255, if pal.es_claro { 70 } else { 95 }),
             pal.on_accent,
         )
     } else if press_t > 0.2 || resp.hovered() {
@@ -906,9 +919,9 @@ pub fn boton_cristal(
 
     if destacado {
         painter.rect_filled(
-            draw_rect.expand(2.2),
-            Rounding::same((alto * 0.42).min(17.0)),
-            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 34),
+            draw_rect.translate(egui::vec2(0.0, 2.5)),
+            r,
+            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 36),
         );
     } else {
         painter.rect_filled(
@@ -918,47 +931,31 @@ pub fn boton_cristal(
         );
     }
 
+    // Superficie uniforme limpia (sin franja horizontal que corte el texto)
     painter.rect_filled(draw_rect, r, fill);
+    painter.rect_stroke(draw_rect, r, Stroke::new(0.95, border));
 
-    let sheen_rect = Rect::from_min_max(
-        draw_rect.left_top() + egui::vec2(2.0, 1.4),
-        egui::pos2(
-            draw_rect.right() - 2.0,
-            draw_rect.top() + draw_rect.height() * 0.42,
-        ),
-    );
-    painter.rect_filled(
-        sheen_rect,
-        Rounding {
-            nw: ((alto * 0.34).min(14.0) - 1.0).max(0.0),
-            ne: ((alto * 0.34).min(14.0) - 1.0).max(0.0),
-            sw: 4.0,
-            se: 4.0,
-        },
-        Color32::from_rgba_unmultiplied(
-            255,
-            255,
-            255,
-            if destacado { 48 } else if pal.es_claro { 58 } else { 14 },
-        ),
-    );
-
-    painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
-    let inset = (draw_rect.width() * 0.14).clamp(8.0, 22.0);
+    let inset = (draw_rect.width() * 0.16).clamp(8.0, 24.0);
     painter.line_segment(
         [
-            egui::pos2(draw_rect.left() + inset, draw_rect.top() + 0.8),
-            egui::pos2(draw_rect.right() - inset, draw_rect.top() + 0.8),
+            egui::pos2(draw_rect.left() + inset, draw_rect.top() + 0.9),
+            egui::pos2(draw_rect.right() - inset, draw_rect.top() + 0.9),
         ],
         Stroke::new(
-            1.1,
-            Color32::from_rgba_unmultiplied(255, 255, 255, if destacado { 150 } else { 80 }),
+            1.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, if destacado { 85 } else { 60 }),
         ),
     );
 
-    let f_sz = pal.fs((alto * 0.33).clamp(11.5, 14.8));
-    let f = if destacado { font_bold(f_sz) } else { font_med(f_sz) };
-    painter.text(draw_rect.center(), egui::Align2::CENTER_CENTER, texto, f, text_col);
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    let f = if destacado { font_bold(f_sz) } else { font_reg(f_sz) };
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        f,
+        text_col,
+    );
 
     resp
 }
@@ -977,13 +974,14 @@ pub fn boton_peligro(
         resp.is_pointer_button_down_on(),
         0.09,
     );
-    let draw_rect = rect.shrink(press_t * 1.8);
+    let draw_rect = rect.shrink(press_t * 1.5);
+    let painter = ui.painter();
     let r = Rounding::same((alto * 0.36).min(15.0));
 
     let (fill, border, fg) = if confirmado {
         (
             pal.danger,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 140),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 110),
             contrast_on(pal.danger),
         )
     } else {
@@ -994,13 +992,14 @@ pub fn boton_peligro(
         )
     };
 
-    ui.painter().rect_filled(draw_rect, r, fill);
-    ui.painter().rect_stroke(draw_rect, r, Stroke::new(1.0, border));
-    ui.painter().text(
-        draw_rect.center(),
+    painter.rect_filled(draw_rect, r, fill);
+    painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
         egui::Align2::CENTER_CENTER,
         texto,
-        font_med(pal.fs((alto * 0.32).clamp(11.5, 14.0))),
+        font_reg(f_sz),
         fg,
     );
     resp
@@ -1075,23 +1074,19 @@ pub fn tarjeta_tema(
     seleccionado: bool,
     ancho: f32,
 ) -> egui::Response {
-    let alto = 74.0;
+    let alto = 76.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
     let (bg_sw, card_sw, rim_sw) = fondo_swatch(modo);
     let painter = ui.painter();
     let r = Rounding::same(15.0);
 
-    // Sombra suave
     painter.rect_filled(
         rect.translate(egui::vec2(0.0, 3.0)),
         r,
         pal.glass_shadow_soft,
     );
-
-    // Base del tema
     painter.rect_filled(rect, r, bg_sw);
 
-    // Mini tarjeta interna simulada
     let mini = Rect::from_min_max(
         egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
         egui::pos2(rect.right() - 8.0, rect.top() + 31.0),
@@ -1102,7 +1097,6 @@ pub fn tarjeta_tema(
         Rounding::same(7.0),
         Stroke::new(0.7, Color32::from_rgba_unmultiplied(rim_sw.r(), rim_sw.g(), rim_sw.b(), 120)),
     );
-    // Mini barra de acento dentro de la vista previa
     let dot_col = accent_swatch(
         if modo.es_claro() {
             TemaAcento::ZafiroProfundo
@@ -1126,7 +1120,6 @@ pub fn tarjeta_tema(
         },
     );
 
-    // Etiquetas con contraste propio del swatch
     let title_col = if modo.es_claro() {
         Color32::from_rgb(20, 26, 38)
     } else {
@@ -1139,21 +1132,20 @@ pub fn tarjeta_tema(
     };
 
     painter.text(
-        egui::pos2(rect.left() + 10.0, rect.top() + 45.0),
+        snap_pos(painter, egui::pos2(rect.left() + 10.0, rect.top() + 45.0)),
         egui::Align2::LEFT_CENTER,
         modo.nombre(),
-        font_bold(pal.fs(11.8)),
+        font_bold(pal.fs(12.0)),
         title_col,
     );
     painter.text(
-        egui::pos2(rect.left() + 10.0, rect.top() + 60.0),
+        snap_pos(painter, egui::pos2(rect.left() + 10.0, rect.top() + 61.0)),
         egui::Align2::LEFT_CENTER,
         modo.subtitulo(),
-        font_reg(pal.fs(9.8)),
+        font_reg(pal.fs(11.0)),
         sub_col,
     );
 
-    // Borde exterior resaltado si está seleccionado
     let border_col = if seleccionado { pal.accent } else { rim_sw };
     painter.rect_stroke(
         rect,
@@ -1187,7 +1179,6 @@ pub fn dibujar_logo(
     };
     let rect = Rect::from_center_size(center, egui::vec2(size, size));
 
-    // Halo ambiental sutil inspirado en el reflejo prismático del logo
     dibujar_glow_radial(
         painter,
         center - egui::vec2(size * 0.14, size * 0.04),
@@ -1212,7 +1203,6 @@ pub fn dibujar_logo(
     );
 
     if let Some(tex) = logo_tex {
-        // Sombra suave flotante bajo el emblema
         let outer_r = Rounding::same(size * 0.24);
         painter.rect_filled(
             rect.translate(egui::vec2(0.0, size * 0.06)).shrink(size * 0.05),
@@ -1233,7 +1223,6 @@ pub fn dibujar_logo(
         return;
     }
 
-    // Respaldo vectorial minimalista
     let outer_r = Rounding::same(size * 0.26);
     painter.rect_filled(
         rect.translate(egui::vec2(0.0, size * 0.05)),
@@ -1483,7 +1472,6 @@ pub fn anillo_temporizador(
     painter.circle_filled(center, radius - 4.0, disc_fill);
     painter.circle_stroke(center, radius - 4.0, Stroke::new(1.0, pal.glass_rim_side));
 
-    // Marcas de cronógrafo optimizadas (60 divisiones)
     let outer_tick = radius + size * 0.052;
     let major_col = if pal.es_claro {
         Color32::from_rgba_unmultiplied(36, 52, 78, 120)
@@ -1543,17 +1531,17 @@ pub fn anillo_temporizador(
     }
 
     painter.text(
-        center - egui::vec2(0.0, size * 0.045),
+        snap_pos(painter, center - egui::vec2(0.0, size * 0.045)),
         egui::Align2::CENTER_CENTER,
         tiempo_txt,
-        font_bold(size * 0.23),
+        font_bold(48.0),
         pal.text_primary,
     );
     painter.text(
-        center + egui::vec2(0.0, size * 0.145),
+        snap_pos(painter, center + egui::vec2(0.0, size * 0.145)),
         egui::Align2::CENTER_CENTER,
         etiqueta_txt,
-        font_bold(size * 0.056),
+        font_bold(12.0),
         color_arco,
     );
 }
