@@ -13,117 +13,6 @@ pub const DIAS_LARGO: [&str; 7] = [
 pub const DIAS_CORTO: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum TemaVisual {
-    #[default]
-    PrismaOscuro,
-    NegroPuro,
-    BlancoPuro,
-    PerlaArena,
-    CieloGlacial,
-    TitanioOscuro,
-    ZafiroNoche,
-    Esmeralda,
-    Carmesi,
-    OroCarbon,
-}
-
-impl TemaVisual {
-    pub fn todos() -> [TemaVisual; 10] {
-        [
-            TemaVisual::PrismaOscuro,
-            TemaVisual::NegroPuro,
-            TemaVisual::BlancoPuro,
-            TemaVisual::PerlaArena,
-            TemaVisual::CieloGlacial,
-            TemaVisual::TitanioOscuro,
-            TemaVisual::ZafiroNoche,
-            TemaVisual::Esmeralda,
-            TemaVisual::Carmesi,
-            TemaVisual::OroCarbon,
-        ]
-    }
-
-    pub fn nombre(self) -> &'static str {
-        match self {
-            TemaVisual::PrismaOscuro => "Prisma Oscuro",
-            TemaVisual::NegroPuro => "Negro Puro",
-            TemaVisual::BlancoPuro => "Blanco Puro",
-            TemaVisual::PerlaArena => "Perla Arena",
-            TemaVisual::CieloGlacial => "Cielo Glacial",
-            TemaVisual::TitanioOscuro => "Titanio",
-            TemaVisual::ZafiroNoche => "Zafiro Noche",
-            TemaVisual::Esmeralda => "Esmeralda",
-            TemaVisual::Carmesi => "Carmesí",
-            TemaVisual::OroCarbon => "Oro y Carbón",
-        }
-    }
-
-    pub fn etiqueta(self) -> &'static str {
-        match self {
-            TemaVisual::PrismaOscuro => "Logo",
-            TemaVisual::NegroPuro => "AMOLED",
-            TemaVisual::BlancoPuro => "Claro",
-            TemaVisual::PerlaArena => "Claro",
-            TemaVisual::CieloGlacial => "Claro",
-            TemaVisual::TitanioOscuro => "Oscuro",
-            TemaVisual::ZafiroNoche => "Oscuro",
-            TemaVisual::Esmeralda => "Oscuro",
-            TemaVisual::Carmesi => "Oscuro",
-            TemaVisual::OroCarbon => "Oscuro",
-        }
-    }
-
-    pub fn es_claro(self) -> bool {
-        matches!(
-            self,
-            TemaVisual::BlancoPuro | TemaVisual::PerlaArena | TemaVisual::CieloGlacial
-        )
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum AcentoPersonalizado {
-    #[default]
-    DelTema,
-    Hielo,
-    Violeta,
-    Azul,
-    Esmeralda,
-    Oro,
-    Carmesi,
-    Platino,
-}
-
-impl AcentoPersonalizado {
-    pub fn todos() -> [AcentoPersonalizado; 8] {
-        [
-            AcentoPersonalizado::DelTema,
-            AcentoPersonalizado::Hielo,
-            AcentoPersonalizado::Violeta,
-            AcentoPersonalizado::Azul,
-            AcentoPersonalizado::Esmeralda,
-            AcentoPersonalizado::Oro,
-            AcentoPersonalizado::Carmesi,
-            AcentoPersonalizado::Platino,
-        ]
-    }
-
-    pub fn nombre(self) -> &'static str {
-        match self {
-            AcentoPersonalizado::DelTema => "Del tema",
-            AcentoPersonalizado::Hielo => "Hielo",
-            AcentoPersonalizado::Violeta => "Violeta",
-            AcentoPersonalizado::Azul => "Azul",
-            AcentoPersonalizado::Esmeralda => "Esmeralda",
-            AcentoPersonalizado::Oro => "Oro",
-            AcentoPersonalizado::Carmesi => "Carmesí",
-            AcentoPersonalizado::Platino => "Platino",
-        }
-    }
-}
-
-// Tipos mantenidos por compatibilidad con data.rs y guardados previos
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TemaAcento {
     #[default]
     #[serde(alias = "CianAurora")]
@@ -132,15 +21,97 @@ pub enum TemaAcento {
     ZafiroProfundo,
     #[serde(alias = "VioletaPulso")]
     PlatinoPuro,
-    #[serde(alias = "AmbarSolar")]
-    BronceOscuro,
+    VioletaPrisma,
+    EsmeraldaCristal,
+    #[serde(alias = "BronceOscuro", alias = "AmbarSolar")]
+    AmbarDorado,
+    RubiCristal,
+}
+
+impl TemaAcento {
+    pub fn todos() -> [TemaAcento; 7] {
+        [
+            TemaAcento::TitanioHielo,
+            TemaAcento::ZafiroProfundo,
+            TemaAcento::PlatinoPuro,
+            TemaAcento::VioletaPrisma,
+            TemaAcento::EsmeraldaCristal,
+            TemaAcento::AmbarDorado,
+            TemaAcento::RubiCristal,
+        ]
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            TemaAcento::TitanioHielo => "Hielo",
+            TemaAcento::ZafiroProfundo => "Zafiro",
+            TemaAcento::PlatinoPuro => "Platino",
+            TemaAcento::VioletaPrisma => "Prisma",
+            TemaAcento::EsmeraldaCristal => "Esmeralda",
+            TemaAcento::AmbarDorado => "Ámbar",
+            TemaAcento::RubiCristal => "Rubí",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModoFondo {
     #[default]
-    Oscuro,
-    Claro,
+    #[serde(alias = "Oscuro")]
+    Obsidiana,
+    NegroOled,
+    #[serde(alias = "Claro")]
+    BlancoCristal,
+    ArenaPerla,
+    Grafito,
+    ZafiroNocturno,
+    EsmeraldaNocturno,
+    AmatistaNocturna,
+}
+
+impl ModoFondo {
+    pub fn todos() -> [ModoFondo; 8] {
+        [
+            ModoFondo::Obsidiana,
+            ModoFondo::NegroOled,
+            ModoFondo::BlancoCristal,
+            ModoFondo::ArenaPerla,
+            ModoFondo::Grafito,
+            ModoFondo::ZafiroNocturno,
+            ModoFondo::EsmeraldaNocturno,
+            ModoFondo::AmatistaNocturna,
+        ]
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            ModoFondo::Obsidiana => "Obsidiana",
+            ModoFondo::NegroOled => "Negro OLED",
+            ModoFondo::BlancoCristal => "Blanco Cristal",
+            ModoFondo::ArenaPerla => "Arena Perla",
+            ModoFondo::Grafito => "Grafito",
+            ModoFondo::ZafiroNocturno => "Medianoche",
+            ModoFondo::EsmeraldaNocturno => "Bosque",
+            ModoFondo::AmatistaNocturna => "Amatista",
+        }
+    }
+
+    pub fn subtitulo(self) -> &'static str {
+        match self {
+            ModoFondo::Obsidiana => "Vidrio carbón",
+            ModoFondo::NegroOled => "Negro puro",
+            ModoFondo::BlancoCristal => "Claro esmerilado",
+            ModoFondo::ArenaPerla => "Marfil cálido",
+            ModoFondo::Grafito => "Titanio oscuro",
+            ModoFondo::ZafiroNocturno => "Azul profundo",
+            ModoFondo::EsmeraldaNocturno => "Verde nocturno",
+            ModoFondo::AmatistaNocturna => "Violeta oscuro",
+        }
+    }
+
+    pub fn es_claro(self) -> bool {
+        matches!(self, ModoFondo::BlancoCristal | ModoFondo::ArenaPerla)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,6 +314,24 @@ pub struct PerfilPersona {
     pub historial: Vec<RegistroSesion>,
 }
 
+impl PerfilPersona {
+    pub fn dias_activos(&self) -> usize {
+        self.plan_semanal.iter().filter(|d| d.activo).count()
+    }
+
+    pub fn ejercicios_activos(&self) -> usize {
+        self.ejercicios.iter().filter(|c| c.activo).count()
+    }
+
+    pub fn total_series_historial(&self) -> u32 {
+        self.historial.iter().map(|r| r.series_totales).sum()
+    }
+
+    pub fn total_minutos_historial(&self) -> u32 {
+        self.historial.iter().map(|r| r.duracion_mins).sum()
+    }
+}
+
 impl Default for PerfilPersona {
     fn default() -> Self {
         Self {
@@ -361,13 +350,12 @@ impl Default for PerfilPersona {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct AjustesApp {
-    pub tema: TemaVisual,
-    pub acento_custom: AcentoPersonalizado,
     pub modo_fondo: ModoFondo,
     pub acento: TemaAcento,
     pub intensidad_cristal: f32,
+    pub escala_texto: f32,
     pub animaciones_fluidas: bool,
-    pub ahorro_bateria: bool,
+    pub fondo_animado: bool,
     pub descanso_default_secs: u32,
     pub auto_descanso: bool,
     pub mostrar_bienvenida: bool,
@@ -379,13 +367,12 @@ pub struct AjustesApp {
 impl Default for AjustesApp {
     fn default() -> Self {
         Self {
-            tema: TemaVisual::PrismaOscuro,
-            acento_custom: AcentoPersonalizado::DelTema,
-            modo_fondo: ModoFondo::Oscuro,
+            modo_fondo: ModoFondo::Obsidiana,
             acento: TemaAcento::TitanioHielo,
-            intensidad_cristal: 0.76,
+            intensidad_cristal: 0.72,
+            escala_texto: 1.0,
             animaciones_fluidas: true,
-            ahorro_bateria: false,
+            fondo_animado: true,
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
@@ -449,28 +436,36 @@ impl AppData {
 
         let desc_def = self.ajustes.descanso_default_secs.clamp(15, 240);
         self.ajustes.descanso_default_secs = desc_def;
-        self.ajustes.intensidad_cristal = self.ajustes.intensidad_cristal.clamp(0.3, 1.0);
+        self.ajustes.intensidad_cristal = self.ajustes.intensidad_cristal.clamp(0.30, 1.0);
+        if self.ajustes.escala_texto <= 0.1 || !self.ajustes.escala_texto.is_finite() {
+            self.ajustes.escala_texto = 1.0;
+        }
+        self.ajustes.escala_texto = self.ajustes.escala_texto.clamp(0.88, 1.22);
         self.ajustes.zona_horaria_horas = self.ajustes.zona_horaria_horas.clamp(-12, 14);
         self.ajustes.margen_superior = self.ajustes.margen_superior.clamp(0.0, 80.0);
         self.ajustes.margen_inferior = self.ajustes.margen_inferior.clamp(0.0, 64.0);
 
         for perfil in &mut self.perfiles {
-            if perfil.plan_semanal.len() != 7 {
-                let mut nuevo = Vec::with_capacity(7);
-                for d in 0..7 {
-                    if let Some(ex) = perfil.plan_semanal.iter().find(|pd| pd.dia_idx == d) {
-                        nuevo.push(ex.clone());
-                    } else {
-                        nuevo.push(PlanDia {
-                            dia_idx: d,
-                            activo: false,
-                            nombre_rutina: "Descanso".into(),
-                            ejercicio_ids: Vec::new(),
-                        });
-                    }
-                }
-                perfil.plan_semanal = nuevo;
+            if perfil.nombre.trim().is_empty() {
+                perfil.nombre = format!("Perfil {}", perfil.id);
             }
+
+            let mut nuevo_plan = Vec::with_capacity(7);
+            for d in 0..7 {
+                if let Some(ex) = perfil.plan_semanal.iter().find(|pd| pd.dia_idx == d) {
+                    nuevo_plan.push(ex.clone());
+                } else {
+                    nuevo_plan.push(PlanDia {
+                        dia_idx: d,
+                        activo: false,
+                        nombre_rutina: "Descanso".into(),
+                        ejercicio_ids: Vec::new(),
+                    });
+                }
+            }
+            nuevo_plan.sort_by_key(|pd| pd.dia_idx);
+            perfil.plan_semanal = nuevo_plan;
+
             for ej in &self.catalogo {
                 if !perfil.ejercicios.iter().any(|c| c.ejercicio_id == ej.id) {
                     let valor = match ej.tipo {
@@ -489,9 +484,22 @@ impl AppData {
             perfil
                 .ejercicios
                 .retain(|c| self.catalogo.iter().any(|e| e.id == c.ejercicio_id));
+            for cfg in &mut perfil.ejercicios {
+                cfg.series = cfg.series.clamp(1, 20);
+                cfg.valor = cfg.valor.clamp(1, 600);
+                cfg.descanso_secs = cfg.descanso_secs.clamp(10, 300);
+            }
+
             for pd in &mut perfil.plan_semanal {
-                pd.ejercicio_ids
-                    .retain(|id| self.catalogo.iter().any(|e| e.id == *id));
+                let mut vistos = Vec::with_capacity(pd.ejercicio_ids.len());
+                pd.ejercicio_ids.retain(|id| {
+                    if self.catalogo.iter().any(|e| e.id == *id) && !vistos.contains(id) {
+                        vistos.push(*id);
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
         }
     }
