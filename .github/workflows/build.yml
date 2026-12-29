@@ -35,10 +35,10 @@ jobs:
         run: cargo install cargo-apk --locked
 
       - name: Compilar APK
-        run: cargo apk build --release
+        run: cargo apk build
 
       - name: Subir APK listo para descargar
         uses: actions/upload-artifact@v4
         with:
           name: ejercicios-rust-apk
-          path: target/release/apk/*.apk
+          path: target/debug/apk/*.apk
