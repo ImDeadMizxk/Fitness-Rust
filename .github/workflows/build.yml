@@ -50,17 +50,20 @@ jobs:
               base = Image.open("icon.png").convert("RGBA")
               w, h = base.size
               side = min(w, h)
-              base = base.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h - side) // 2))
+              base = base.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
               base = base.resize((512, 512), Image.Resampling.LANCZOS)
           else:
               base = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
               draw = ImageDraw.Draw(base)
-              draw.rounded_rectangle((16, 16, 496, 496), radius=120, fill=(215, 232, 245, 235))
-              draw.rounded_rectangle((46, 46, 466, 466), radius=96, fill=(14, 26, 44, 255))
-              draw.rounded_rectangle((96, 200, 146, 312), radius=18, fill=(56, 214, 255, 255))
-              draw.rounded_rectangle((366, 200, 416, 312), radius=18, fill=(72, 235, 178, 255))
-              pts = [(146, 256), (195, 256), (222, 180), (256, 340), (290, 210), (318, 256), (366, 256)]
-              draw.line(pts, fill=(84, 240, 224, 255), width=22, joint="curve")
+              draw.rounded_rectangle((14, 14, 498, 498), radius=124, fill=(142, 152, 166, 255))
+              draw.rounded_rectangle((28, 28, 484, 484), radius=112, fill=(14, 18, 26, 255))
+              draw.rounded_rectangle((46, 46, 466, 220), radius=92, fill=(32, 40, 52, 150))
+              draw.rounded_rectangle((100, 198, 138, 314), radius=14, fill=(208, 218, 232, 255))
+              draw.rounded_rectangle((70, 220, 96, 292), radius=10, fill=(166, 178, 194, 255))
+              draw.rounded_rectangle((374, 198, 412, 314), radius=14, fill=(208, 218, 232, 255))
+              draw.rounded_rectangle((416, 220, 442, 292), radius=10, fill=(166, 178, 194, 255))
+              pts = [(138, 256), (194, 256), (218, 292), (248, 176), (274, 336), (302, 224), (324, 256), (374, 256)]
+              draw.line(pts, fill=(148, 194, 240, 255), width=16, joint="curve")
 
           for folder, px in sizes.items():
               out_dir = os.path.join("res", folder)
@@ -92,16 +95,22 @@ jobs:
             fi
           }
 
+      - name: Dejar solo el APK final
+        run: |
+          rm -f target/debug/apk/*-unaligned.apk
+          APK_FILE=$(ls target/debug/apk/*.apk | head -n 1)
+          cp "$APK_FILE" FitnessGlass.apk
+
       - name: Subir APK listo para descargar
         uses: actions/upload-artifact@v4
         with:
-          name: pulseglass-apk
-          path: target/debug/apk/*.apk
+          name: fitness-glass-apk
+          path: FitnessGlass.apk
 
       - name: Publicar APK en Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: PulseGlass v1.0.${{ github.run_number }}
-          body: "APK listo para instalar en Android. Descarga el archivo .apk en la sección Assets."
-          files: target/debug/apk/*.apk
+          tag_name: v2.0.${{ github.run_number }}
+          name: Fitness Glass v2.0.${{ github.run_number }}
+          body: "Fitness Glass v2.0 listo para instalar en Android. Descarga únicamente FitnessGlass.apk en Assets."
+          files: FitnessGlass.apk
