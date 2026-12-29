@@ -3648,17 +3648,21 @@ impl FitnessGlassApp {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
     android_bridge::init(&app);
     let data_dir = app
         .internal_data_path()
         .unwrap_or_else(|| PathBuf::from("/data/data/com.evan.ejercicios/files"));
 
     let mut native_options = eframe::NativeOptions::default();
-    native_options.android_app = Some(app);
+    native_options.event_loop_builder = Some(Box::new(move |builder| {
+        builder.with_android_app(app);
+    }));
 
     let _ = eframe::run_native(
         "Fitness Glass",
         native_options,
-        Box::new(move |_cc| Box::new(FitnessGlassApp::from_data_dir(data_dir))),
+        Box::new(move |_cc| Ok(Box::new(FitnessGlassApp::from_data_dir(data_dir)))),
     );
 }
