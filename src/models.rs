@@ -81,8 +81,7 @@ impl TemaAcento {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModoFondo {
     #[default]
-    #[serde(alias = "RustifyOscuro")]
-    GlassOscuro,
+    RustifyOscuro,
     #[serde(alias = "Oscuro")]
     Obsidiana,
     NegroOled,
@@ -102,7 +101,7 @@ pub enum ModoFondo {
 impl ModoFondo {
     pub fn todos() -> [ModoFondo; 13] {
         [
-            ModoFondo::GlassOscuro,
+            ModoFondo::RustifyOscuro,
             ModoFondo::Obsidiana,
             ModoFondo::NegroOled,
             ModoFondo::BlancoCristal,
@@ -120,7 +119,7 @@ impl ModoFondo {
 
     pub fn nombre(self) -> &'static str {
         match self {
-            ModoFondo::GlassOscuro => "Glass",
+            ModoFondo::RustifyOscuro => "Rustify",
             ModoFondo::Obsidiana => "Obsidiana",
             ModoFondo::NegroOled => "Negro OLED",
             ModoFondo::BlancoCristal => "Blanco",
@@ -138,7 +137,7 @@ impl ModoFondo {
 
     pub fn subtitulo(self) -> &'static str {
         match self {
-            ModoFondo::GlassOscuro => "Carbón cálido",
+            ModoFondo::RustifyOscuro => "Carbón cálido",
             ModoFondo::Obsidiana => "Carbón sólido",
             ModoFondo::NegroOled => "Negro puro",
             ModoFondo::BlancoCristal => "Claro limpio",
@@ -416,7 +415,6 @@ pub struct AjustesApp {
     pub descanso_default_secs: u32,
     pub auto_descanso: bool,
     pub mostrar_bienvenida: bool,
-    pub onboarding_completado: bool,
     pub zona_horaria_horas: i32,
     pub margen_superior: f32,
     pub margen_inferior: f32,
@@ -425,7 +423,7 @@ pub struct AjustesApp {
 impl Default for AjustesApp {
     fn default() -> Self {
         Self {
-            modo_fondo: ModoFondo::GlassOscuro,
+            modo_fondo: ModoFondo::RustifyOscuro,
             acento: TemaAcento::DuraznoCalido,
             intensidad_cristal: 0.78,
             escala_texto: 1.0,
@@ -434,7 +432,6 @@ impl Default for AjustesApp {
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
-            onboarding_completado: false,
             zona_horaria_horas: -5,
             margen_superior: 34.0,
             margen_inferior: 48.0,
