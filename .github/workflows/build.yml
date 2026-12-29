@@ -27,15 +27,30 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Instalar soporte de imágenes para ícono
+      - name: Instalar fuentes Roboto y soporte de imágenes
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-pil
+          sudo apt-get install -y -qq python3-pil curl fonts-roboto-unhinted || sudo apt-get install -y -qq python3-pil curl fonts-roboto
 
-      - name: Generar íconos Android desde icon.png
+      - name: Preparar fuentes Roboto (Regular, Medium, Bold)
+        run: |
+          mkdir -p src/fonts
+          for style in Regular Medium Bold; do
+            FOUND=$(find /usr/share/fonts -iname "Roboto-${style}.ttf" | head -n 1 || true)
+            if [ -n "$FOUND" ]; then
+              cp "$FOUND" "src/fonts/Roboto-${style}.ttf"
+            else
+              curl -fsSL "https://github.com/google/fonts/raw/main/ofl/roboto/static/Roboto-${style}.ttf" -o "src/fonts/Roboto-${style}.ttf" || \
+              cp "src/fonts/Roboto-Regular.ttf" "src/fonts/Roboto-${style}.ttf"
+            fi
+          done
+          ls -lh src/fonts/
+
+      - name: Generar íconos Android y logo embebido desde icon.png
         run: |
           python3 - <<'EOF'
           import os
+          from collections import deque
           from PIL import Image, ImageDraw
 
           sizes = {
@@ -46,60 +61,154 @@ jobs:
               "mipmap-xxxhdpi": 192,
           }
 
+          def quitar_fondo_blanco_exterior(img):
+              px = img.load()
+              w, h = img.size
+              esquinas = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+              es_blanco_opaco = any(
+                  px[x, y][3] > 240 and px[x, y][0] > 242 and px[x, y][1] > 242 and px[x, y][2] > 242
+                  for x, y in esquinas
+              )
+              if not es_blanco_opaco:
+                  return img
+              visitado = bytearray(w * h)
+              q = deque()
+              for x, y in esquinas:
+                  idx = y * w + x
+                  visitado[idx] = 1
+                  q.append((x, y))
+              while q:
+                  x, y = q.popleft()
+                  r, g, b, a = px[x, y]
+                  if a > 200 and r > 236 and g > 236 and b > 236:
+                      px[x, y] = (r, g, b, 0)
+                      for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                          if 0 <= nx < w and 0 <= ny < h:
+                              nidx = ny * w + nx
+                              if not visitado[nidx]:
+                                  visitado[nidx] = 1
+                                  q.append((nx, ny))
+              return img
+
+          def centrar_en_lienzo(img, tamaño, margen_ratio):
+              bbox = img.getbbox()
+              if bbox:
+                  img = img.crop(bbox)
+              w, h = img.size
+              lado_obj = int(tamaño * (1.0 - margen_ratio * 2.0))
+              escala = lado_obj / max(w, h)
+              nw = max(1, int(round(w * escala)))
+              nh = max(1, int(round(h * escala)))
+              rec = img.resize((nw, nh), Image.Resampling.LANCZOS)
+              lienzo = Image.new("RGBA", (tamaño, tamaño), (0, 0, 0, 0))
+              lienzo.paste(rec, ((tamaño - nw) // 2, (tamaño - nh) // 2), rec)
+              return lienzo
+
           if os.path.exists("icon.png"):
               base = Image.open("icon.png").convert("RGBA")
-              w, h = base.size
-              side = min(w, h)
-              base = base.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
-              base = base.resize((512, 512), Image.Resampling.LANCZOS)
+              if max(base.size) > 640:
+                  base.thumbnail((640, 640), Image.Resampling.LANCZOS)
+              base = quitar_fondo_blanco_exterior(base)
           else:
               base = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
               draw = ImageDraw.Draw(base)
-              draw.rounded_rectangle((14, 14, 498, 498), radius=124, fill=(142, 152, 166, 255))
-              draw.rounded_rectangle((28, 28, 484, 484), radius=112, fill=(14, 18, 26, 255))
-              draw.rounded_rectangle((46, 46, 466, 220), radius=92, fill=(32, 40, 52, 150))
-              draw.rounded_rectangle((100, 198, 138, 314), radius=14, fill=(208, 218, 232, 255))
-              draw.rounded_rectangle((70, 220, 96, 292), radius=10, fill=(166, 178, 194, 255))
-              draw.rounded_rectangle((374, 198, 412, 314), radius=14, fill=(208, 218, 232, 255))
-              draw.rounded_rectangle((416, 220, 442, 292), radius=10, fill=(166, 178, 194, 255))
-              pts = [(138, 256), (194, 256), (218, 292), (248, 176), (274, 336), (302, 224), (324, 256), (374, 256)]
-              draw.line(pts, fill=(148, 194, 240, 255), width=16, joint="curve")
+              draw.rounded_rectangle((20, 20, 492, 492), radius=118, fill=(14, 18, 28, 255), outline=(140, 178, 232, 255), width=12)
+              draw.rounded_rectangle((96, 198, 134, 314), radius=14, fill=(180, 214, 248, 255))
+              draw.rounded_rectangle((378, 198, 416, 314), radius=14, fill=(238, 196, 132, 255))
+              draw.line([(134, 256), (378, 256)], fill=(176, 152, 236, 255), width=16)
 
-          for folder, px in sizes.items():
+          # Logo interno nítido para mostrar dentro de la app
+          logo_app = centrar_en_lienzo(base.copy(), 256, 0.03)
+          logo_app.save("src/logo_embedded.png", "PNG", optimize=True)
+
+          # Íconos Android con margen seguro para que el launcher no recorte esquinas
+          icon_512 = centrar_en_lienzo(base.copy(), 512, 0.06)
+          for folder, px_sz in sizes.items():
               out_dir = os.path.join("res", folder)
               os.makedirs(out_dir, exist_ok=True)
-              resized = base.resize((px, px), Image.Resampling.LANCZOS)
-              resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
-          print("Iconos generados correctamente en res/mipmap-*/ic_launcher.png")
+              icon_512.resize((px_sz, px_sz), Image.Resampling.LANCZOS).save(
+                  os.path.join(out_dir, "ic_launcher.png"), "PNG"
+              )
+
+          print("Logo embebido e íconos Android generados correctamente.")
           EOF
 
-      - name: Configurar Android NDK y SDK
+      - name: Cachear llave de firma para actualizaciones limpias
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/fitnessglass.keystore
+          key: fitnessglass-keystore-v1
+
+      - name: Configurar Android SDK, NDK y keystore
         run: |
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
           NDK_PATH="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)}}"
           echo "ANDROID_NDK_ROOT=$NDK_PATH" >> $GITHUB_ENV
           echo "NDK_HOME=$NDK_PATH" >> $GITHUB_ENV
+          BUILD_TOOLS="$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)"
+          echo "ANDROID_BUILD_TOOLS=$BUILD_TOOLS" >> $GITHUB_ENV
+
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/fitnessglass.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/fitnessglass.keystore \
+              -alias androidkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android123 -keypass android123 \
+              -dname "CN=Fitness Glass,O=FitnessGlass,C=CO"
+          fi
 
       - name: Instalar cargo-apk
         run: cargo install cargo-apk --locked
 
-      - name: Compilar APK
+      - name: Compilar APK optimizado (Release)
+        env:
+          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.home || '/home/runner' }}/.android/fitnessglass.keystore
+          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ 'android123' }}
         run: |
           set -o pipefail
-          cargo apk build 2>&1 | tee /tmp/build.log || {
+          export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/fitnessglass.keystore"
+          cargo apk build --release 2>&1 | tee /tmp/build.log || {
+            CAMBIO=0
             if grep -q "unknown field \`resources\`" /tmp/build.log; then
               sed -i 's/^resources = "res"/res = "res"/' Cargo.toml
-              cargo apk build
+              CAMBIO=1
+            fi
+            if grep -q "unknown field \`label\`" /tmp/build.log; then
+              sed -i '/^label = /d' Cargo.toml
+              sed -i '/^package = /a apk_label = "Fitness Glass"' Cargo.toml
+              CAMBIO=1
+            fi
+            if [ "$CAMBIO" -eq 1 ]; then
+              cargo apk build --release
             else
               exit 1
             fi
           }
 
-      - name: Dejar solo el APK final
+      - name: Firmar, alinear y verificar nombre del APK
         run: |
-          rm -f target/debug/apk/*-unaligned.apk
-          APK_FILE=$(ls target/debug/apk/*.apk | head -n 1)
-          cp "$APK_FILE" FitnessGlass.apk
+          set -e
+          rm -f target/release/apk/*-unaligned.apk
+          APK_SRC=$(ls target/release/apk/*.apk | head -n 1)
+          echo "APK generado: $APK_SRC"
+
+          if "$ANDROID_BUILD_TOOLS/apksigner" verify "$APK_SRC" >/dev/null 2>&1; then
+            cp "$APK_SRC" FitnessGlass.apk
+          else
+            "$ANDROID_BUILD_TOOLS/zipalign" -f -p 4 "$APK_SRC" /tmp/aligned.apk
+            "$ANDROID_BUILD_TOOLS/apksigner" sign \
+              --ks "$HOME/.android/fitnessglass.keystore" \
+              --ks-key-alias androidkey \
+              --ks-pass pass:android123 \
+              --key-pass pass:android123 \
+              --out FitnessGlass.apk \
+              /tmp/aligned.apk
+          fi
+
+          echo "=== VERIFICACIÓN AAPT BADGING ==="
+          "$ANDROID_BUILD_TOOLS/aapt" dump badging FitnessGlass.apk | grep -E "package:|application-label|launchable-activity:" || true
+          ls -lh FitnessGlass.apk
 
       - name: Subir APK listo para descargar
         uses: actions/upload-artifact@v4
@@ -110,7 +219,7 @@ jobs:
       - name: Publicar APK en Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.${{ github.run_number }}
-          name: Fitness Glass v2.0.${{ github.run_number }}
-          body: "Fitness Glass v2.0 listo para instalar en Android. Descarga únicamente FitnessGlass.apk en Assets."
+          tag_name: v3.0.${{ github.run_number }}
+          name: Fitness Glass v3.0.${{ github.run_number }}
+          body: "Fitness Glass v3.0 optimizado (Release), fuente Roboto, logo integrado y 10 temas personalizables (incluye Negro Puro, Blanco Puro y Prisma Oscuro). Descarga únicamente FitnessGlass.apk."
           files: FitnessGlass.apk
