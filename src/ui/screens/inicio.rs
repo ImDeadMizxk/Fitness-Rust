@@ -33,8 +33,11 @@ impl FitnessApp {
                 self.abrir_galeria_perfil(perfil_id);
             }
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
+            let text_h = pal.fs(24.0) + 2.0 + pal.fs(13.5) + 4.0;
+            let pad_y = ((62.0 - text_h) * 0.5).max(0.0);
             ui.vertical(|ui| {
+                ui.add_space(pad_y);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let saludo = if tiene_nombre {
                     format!("Hola, {perfil_nombre}")
