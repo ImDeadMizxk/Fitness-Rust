@@ -3746,6 +3746,8 @@ let mt = ctx.input(|i| i.multi_touch());
                 crop.cy -= d.y / (h * scale);
             }
         }
+
+        let mut accion: Option<u8> = None; // 1 = cancelar, 2 = guardar
             crop.ultimo_pinch_pos = Some(m.center_pos);
         } else {
             crop.ultimo_pinch_pos = None;
