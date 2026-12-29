@@ -3447,41 +3447,28 @@ impl FitnessGlassApp {
                     });
 
                     ui.add_space(10.0);
-                    ui.label(rich_reg("Fondo", p.fs(12.2), p.text_secondary));
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                        for modo in ModoFondo::todos() {
-                            let sel = self.data.ajustes.modo_fondo == modo;
-                            let (c1, c2, c3) = fondo_swatch(modo);
-                            let (r, resp) =
-                                ui.allocate_exact_size(egui::vec2(52.0, 34.0), Sense::click());
-                            let rnd = Rounding::same(10.0);
-                            ui.painter().rect_filled(r, rnd, c1);
-                            ui.painter().circle_filled(
-                                egui::pos2(r.left() + 18.0, r.center().y),
-                                9.0,
-                                c2,
-                            );
-                            ui.painter().circle_filled(
-                                egui::pos2(r.right() - 18.0, r.center().y),
-                                9.0,
-                                c3,
-                            );
-                            ui.painter().rect_stroke(
-                                r,
-                                rnd,
-                                Stroke::new(
-                                    if sel { 2.2 } else { 1.0 },
-                                    if sel { p.accent } else { p.glass_rim_bottom },
-                                ),
-                            );
-                            if resp.clicked() {
-                                self.data.ajustes.modo_fondo = modo;
-                                cambio = true;
-                            }
-                        }
-                    });
+ui.label(egui::RichText::new("Fondo").size(14.0).strong().color(pal.texto));
+ui.add_space(6.0);
+ui.horizontal_wrapped(|ui| {
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+    for modo in ModoFondo::todos() {
+        let sel = self.data.ajustes.fondo == *modo;
+        let bg = if sel { pal.acento } else { pal.chip_inactivo };
+        let fg = if sel { pal.texto_sobre_acento } else { pal.texto_suave };
+        if ui
+            .add(
+                egui::Button::new(egui::RichText::new(modo.nombre()).size(12.0).color(fg))
+                    .fill(bg)
+                    .rounding(egui::Rounding::same(14.0))
+                    .min_size(egui::vec2(0.0, 32.0)),
+            )
+            .clicked()
+        {
+            self.data.ajustes.fondo = *modo;
+            self.guardar_ahora();
+        }
+    }
+});
 
                     ui.add_space(10.0);
                     ui.label(rich_reg("Fondo", p.fs(12.2), p.text_secondary));
