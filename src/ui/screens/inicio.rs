@@ -13,38 +13,38 @@ impl FitnessApp {
         let tiene_nombre = self.data.perfiles[p_idx].tiene_nombre_personalizado();
         let tex_avatar = self.obtener_textura_avatar(ctx, perfil_id);
 
-        // Encabezado estilo Rustify
+        // Encabezado
         ui.horizontal(|ui| {
-            let (av_rect, av_resp) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::click());
+            let (av_rect, av_resp) = ui.allocate_exact_size(egui::vec2(62.0, 62.0), Sense::click());
             theme::dibujar_avatar_perfil(
                 ui.painter(),
                 av_rect.center(),
-                24.0,
+                29.0,
                 perfil_color,
                 &perfil_nombre,
                 tex_avatar.as_ref(),
                 pal.es_claro,
             );
-            // Pequeño indicador de editar foto
+            // Indicador de editar foto
             let cam_c = egui::pos2(av_rect.right() - 8.0, av_rect.bottom() - 8.0);
-            ui.painter().circle_filled(cam_c, 9.0, pal.accent);
-            theme::dibujar_icono(ui.painter(), cam_c, 10.0, Icono::Imagen, pal.on_accent);
+            ui.painter().circle_filled(cam_c, 10.0, pal.accent);
+            theme::dibujar_icono(ui.painter(), cam_c, 11.0, Icono::Imagen, pal.on_accent);
             if av_resp.clicked() {
                 self.abrir_galeria_perfil(perfil_id);
             }
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.spacing_mut().item_spacing.y = 2.0;
                 let saludo = if tiene_nombre {
                     format!("Hola, {perfil_nombre}")
                 } else {
                     "Fitness Glass".into()
                 };
-                ui.label(theme::rich_bold(saludo, pal.fs(21.0), pal.text_primary));
+                ui.label(theme::rich_bold(saludo, pal.fs(24.0), pal.text_primary));
                 ui.label(theme::rich_reg(
                     format!("{} · {}", DIAS_LARGO[hoy_idx], hoy_fecha),
-                    pal.fs(12.0),
+                    pal.fs(13.5),
                     pal.text_secondary,
                 ));
             });
@@ -52,7 +52,7 @@ impl FitnessApp {
 
         ui.add_space(12.0);
 
-        // Selector de perfiles en cápsulas estilo filtros Rustify
+        // Selector de perfiles en cápsulas
         let perfiles_snap: Vec<(u32, String)> = self
             .data
             .perfiles
@@ -72,7 +72,7 @@ impl FitnessApp {
             }
             let wp = ancho_pill(ui, "+ Perfil", pal.fs(12.0), 13.0, 74.0);
             if theme::boton_pill(ui, pal, "+ Perfil", 32.0, wp, false).clicked() {
-                self.tab = Tab::Ajustes;
+                self.cambiar_tab(Tab::Ajustes);
                 self.mostrar_form_nuevo_perfil = true;
             }
         });
@@ -146,7 +146,7 @@ impl FitnessApp {
                     self.dia_sel_entreno = hoy_idx;
                     self.entreno = EntrenoState::new(hoy_idx);
                     self.preparar_ejercicio_entreno();
-                    self.tab = Tab::Entreno;
+                    self.cambiar_tab(Tab::Entreno);
                 }
             } else {
                 ui.label(theme::rich_reg(
@@ -158,7 +158,7 @@ impl FitnessApp {
                 let bw = ui.available_width();
                 if theme::boton_cristal(ui, pal, "Organizar semana", 42.0, bw, false).clicked() {
                     self.dia_sel_dias = hoy_idx;
-                    self.tab = Tab::Dias;
+                    self.cambiar_tab(Tab::Dias);
                 }
             }
         });
@@ -223,7 +223,7 @@ impl FitnessApp {
             });
             if let Some(d) = ir_a_dia {
                 self.dia_sel_dias = d;
-                self.tab = Tab::Dias;
+                self.cambiar_tab(Tab::Dias);
             }
         });
 
