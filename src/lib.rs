@@ -8,14 +8,20 @@ use models::{
     CategoriaEjercicio, Ejercicio, ModoFondo, NivelPersona, ObjetivoPersona, PerfilPersona,
     RegistroSesion, TemaAcento, TipoMedida, DIAS_CORTO, DIAS_LARGO,
 };
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 use theme::{
     accent_swatch, anillo_temporizador, aplicar_estilo_global, avatar_tone, badge_pill,
-    boton_cristal, boton_peligro, dibujar_fondo_liquid, dibujar_icono, dibujar_logo, font_bold,
-    font_reg, glass_card, glass_card_hero, rich_bold, rich_med, rich_reg, snap_pos,
-    switch_cristal, tarjeta_tema, Icono, Palette,
+    boton_cristal, boton_peligro, cargar_avatar_circular, cargar_miniatura_cuadrada,
+    dibujar_avatar_perfil, dibujar_fondo_solido, dibujar_icono, dibujar_logo, font_bold, font_reg,
+    glass_card, glass_card_hero, procesar_y_guardar_avatar, rich_bold, rich_med, rich_reg,
+    snap_pos, switch_cristal, tarjeta_tema, Icono, Palette,
 };
+
+const MAX_IMAGEN_BYTES: u64 = 15 * 1024 * 1024;
+const MAX_GALERIA_ITEMS: usize = 18;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pantalla {
@@ -31,6 +37,7 @@ pub struct FitnessGlassApp {
     data: models::AppData,
     data_dir: Option<PathBuf>,
     logo_tex: Option<TextureHandle>,
+    avatar_tex: HashMap<u32, (String, Option<TextureHandle>)>,
     estado_guardado: String,
     sucio: bool,
     ultimo_estilo_key: Option<(u8, u8, u32, u32)>,
@@ -60,22 +67,133 @@ pub struct FitnessGlassApp {
     nuevo_nombre_persona: String,
     nuevo_objetivo: ObjetivoPersona,
     nuevo_nivel: NivelPersona,
-    mostrar_teclado_persona: bool,
+    nuevo_avatar_color: usize,
 
     modal_editar_nombre: bool,
     edit_nombre_persona: String,
-    mostrar_teclado_editar: bool,
+
+    modal_selector_avatar: bool,
+    galeria_rutas: Vec<PathBuf>,
+    galeria_pendiente: Vec<PathBuf>,
+    galeria_tex: HashMap<PathBuf, Option<TextureHandle>>,
+    galeria_acceso_externo: bool,
 
     modal_nuevo_ejercicio: bool,
     nuevo_ej_nombre: String,
     nuevo_ej_cat: CategoriaEjercicio,
     nuevo_ej_tipo: TipoMedida,
-    mostrar_teclado_ej: bool,
 
     confirmar_borrar_perfil: bool,
     confirmar_reset_todo: bool,
 
     aviso: Option<(String, Instant)>,
+}
+
+fn es_imagen_soportada(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+}
+
+fn recolectar_imagenes_dir(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(SystemTime, PathBuf)>,
+    limite: usize,
+) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= limite {
+            break;
+        }
+        let path = entry.path();
+        let nombre = entry.file_name().to_string_lossy().to_string();
+        if nombre.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            if depth > 0 {
+                recolectar_imagenes_dir(&path, depth - 1, out, limite);
+            }
+        } else if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_IMAGEN_BYTES {
+            if es_imagen_soportada(&path) {
+                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                out.push((mtime, path));
+            }
+        }
+    }
+    true
+}
+
+fn escanear_imagenes_dispositivo(data_dir: &Option<PathBuf>) -> (Vec<PathBuf>, bool) {
+    let mut halladas: Vec<(SystemTime, PathBuf)> = Vec::new();
+    let mut acceso_externo = false;
+
+    if let Some(dir) = data_dir {
+        let priv_avatars = dir.join("avatars");
+        let _ = recolectar_imagenes_dir(&priv_avatars, 0, &mut halladas, 60);
+    }
+
+    let app_ext_dirs = [
+        "/storage/emulated/0/Android/data/com.evan.ejercicios/files/avatars",
+        "/sdcard/Android/data/com.evan.ejercicios/files/avatars",
+    ];
+    for d in app_ext_dirs {
+        let _ = recolectar_imagenes_dir(Path::new(d), 0, &mut halladas, 100);
+    }
+
+    let ext_dirs = [
+        ("/storage/emulated/0/DCIM", 1_usize),
+        ("/storage/emulated/0/Pictures", 1),
+        ("/storage/emulated/0/Download", 0),
+        ("/sdcard/DCIM", 1),
+        ("/sdcard/Pictures", 1),
+        ("/sdcard/Download", 0),
+    ];
+    for (d, depth) in ext_dirs {
+        if recolectar_imagenes_dir(Path::new(d), depth, &mut halladas, 360) {
+            acceso_externo = true;
+        }
+    }
+
+    halladas.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut unicas: Vec<PathBuf> = Vec::new();
+    let mut vistas_firma: Vec<(String, u64)> = Vec::new();
+    for (_, p) in halladas {
+        let fname = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if fname.starts_with("perfil_") && p.to_string_lossy().contains("/avatars/") {
+            continue;
+        }
+        let sz = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        if vistas_firma.iter().any(|(n, s)| n == &fname && *s == sz) {
+            continue;
+        }
+        vistas_firma.push((fname, sz));
+        unicas.push(p);
+        if unicas.len() >= MAX_GALERIA_ITEMS {
+            break;
+        }
+    }
+
+    (unicas, acceso_externo)
+}
+
+#[inline]
+fn ancho_chip(ui: &egui::Ui, pal: &Palette, texto: &str, min_w: f32) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(texto.to_owned(), font_reg(pal.fs(12.0)), pal.text_primary);
+    (galley.size().x + 24.0).max(min_w)
 }
 
 impl FitnessGlassApp {
@@ -93,6 +211,7 @@ impl FitnessGlassApp {
             data,
             data_dir,
             logo_tex,
+            avatar_tex: HashMap::new(),
             estado_guardado,
             sucio: false,
             ultimo_estilo_key: None,
@@ -118,15 +237,18 @@ impl FitnessGlassApp {
             nuevo_nombre_persona: String::new(),
             nuevo_objetivo: ObjetivoPersona::Fuerza,
             nuevo_nivel: NivelPersona::Intermedio,
-            mostrar_teclado_persona: false,
+            nuevo_avatar_color: 0,
             modal_editar_nombre: false,
             edit_nombre_persona: String::new(),
-            mostrar_teclado_editar: false,
+            modal_selector_avatar: false,
+            galeria_rutas: Vec::new(),
+            galeria_pendiente: Vec::new(),
+            galeria_tex: HashMap::new(),
+            galeria_acceso_externo: false,
             modal_nuevo_ejercicio: false,
             nuevo_ej_nombre: String::new(),
             nuevo_ej_cat: CategoriaEjercicio::Pecho,
             nuevo_ej_tipo: TipoMedida::Repeticiones,
-            mostrar_teclado_ej: false,
             confirmar_borrar_perfil: false,
             confirmar_reset_todo: false,
             aviso: None,
@@ -164,6 +286,105 @@ impl FitnessGlassApp {
                 self.estado_guardado = err;
             }
         }
+    }
+
+    fn sincronizar_avatares(&mut self, ctx: &egui::Context) {
+        for p in &self.data.perfiles {
+            match &p.avatar_path {
+                Some(path_str) if !path_str.is_empty() => {
+                    let ya_cargado = self
+                        .avatar_tex
+                        .get(&p.id)
+                        .map(|(k, _)| k == path_str)
+                        .unwrap_or(false);
+                    if !ya_cargado {
+                        let key = format!("avatar_{}_{}", p.id, path_str);
+                        let tex = cargar_avatar_circular(ctx, &key, Path::new(path_str));
+                        self.avatar_tex.insert(p.id, (path_str.clone(), tex));
+                    }
+                }
+                _ => {
+                    self.avatar_tex.remove(&p.id);
+                }
+            }
+        }
+    }
+
+    fn textura_avatar(&self, perfil_id: u32) -> Option<TextureHandle> {
+        self.avatar_tex
+            .get(&perfil_id)
+            .and_then(|(_, t)| t.clone())
+    }
+
+    fn escanear_galeria(&mut self) {
+        let (rutas, acceso) = escanear_imagenes_dispositivo(&self.data_dir);
+        self.galeria_acceso_externo = acceso;
+        self.galeria_pendiente = rutas
+            .iter()
+            .filter(|r| !self.galeria_tex.contains_key(*r))
+            .cloned()
+            .collect();
+        self.galeria_rutas = rutas;
+    }
+
+    fn cargar_siguiente_miniatura(&mut self, ctx: &egui::Context) {
+        if !self.modal_selector_avatar {
+            return;
+        }
+        if let Some(path) = self.galeria_pendiente.pop() {
+            let key = format!("thumb_{}", path.to_string_lossy());
+            let tex = cargar_miniatura_cuadrada(ctx, &key, &path, 128);
+            self.galeria_tex.insert(path, tex);
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
+    fn aplicar_foto_perfil(&mut self, perfil_id: u32, origen: &Path) {
+        let destino_opt = self
+            .data_dir
+            .as_ref()
+            .map(|d| d.join("avatars").join(format!("perfil_{perfil_id}.png")));
+
+        let path_final = if let Some(dest) = destino_opt {
+            match procesar_y_guardar_avatar(origen, &dest) {
+                Ok(()) => dest.to_string_lossy().to_string(),
+                Err(e) => {
+                    self.notificar(e);
+                    return;
+                }
+            }
+        } else {
+            origen.to_string_lossy().to_string()
+        };
+
+        if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
+            p.avatar_path = Some(path_final);
+        }
+        self.avatar_tex.remove(&perfil_id);
+        self.modal_selector_avatar = false;
+        self.marcar_sucio();
+        self.notificar("Foto de perfil actualizada");
+    }
+
+    fn quitar_foto_perfil(&mut self, perfil_id: u32) {
+        let mut borrar_archivo: Option<PathBuf> = None;
+        if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
+            if let Some(path_str) = p.avatar_path.take() {
+                if let Some(dir) = &self.data_dir {
+                    let priv_avatars = dir.join("avatars");
+                    let cand = PathBuf::from(&path_str);
+                    if cand.starts_with(&priv_avatars) {
+                        borrar_archivo = Some(cand);
+                    }
+                }
+            }
+        }
+        if let Some(f) = borrar_archivo {
+            let _ = fs::remove_file(f);
+        }
+        self.avatar_tex.remove(&perfil_id);
+        self.marcar_sucio();
+        self.notificar("Foto eliminada");
     }
 
     #[inline]
@@ -337,93 +558,160 @@ impl FitnessGlassApp {
         }
     }
 
-    fn dibujar_avatar(
-        painter: &egui::Painter,
-        center: egui::Pos2,
-        r: f32,
-        idx: usize,
-        nombre: &str,
-        claro: bool,
-    ) {
-        let (ring, core, letter) = avatar_tone(idx, claro);
-        painter.circle_filled(
-            center + egui::vec2(0.0, 2.0),
-            r,
-            Color32::from_rgba_unmultiplied(0, 0, 0, if claro { 26 } else { 78 }),
-        );
-        painter.circle_filled(center, r, core);
-        painter.circle_stroke(center, r, Stroke::new(1.5, ring));
-        painter.circle_stroke(
-            center,
-            r - 2.6,
-            Stroke::new(0.7, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
-        );
-        let ini = nombre
-            .chars()
-            .next()
-            .unwrap_or('U')
-            .to_uppercase()
-            .to_string();
-        painter.text(
-            snap_pos(painter, center),
-            egui::Align2::CENTER_CENTER,
-            ini,
-            font_bold(r * 0.86),
-            letter,
-        );
+    fn render_selector_colores_avatar(ui: &mut egui::Ui, pal: &Palette, seleccionado: &mut usize) -> bool {
+        let mut cambio = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            for i in 0..8 {
+                let (ring, core, _) = avatar_tone(i, pal.es_claro);
+                let sel = (*seleccionado % 8) == i;
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::click());
+                ui.painter().circle_filled(r.center(), 12.0, core);
+                ui.painter()
+                    .circle_stroke(r.center(), 12.0, Stroke::new(if sel { 2.4 } else { 1.3 }, ring));
+                if sel {
+                    dibujar_icono(ui.painter(), r.center(), 12.0, Icono::Check, ring);
+                }
+                if resp.clicked() {
+                    *seleccionado = i;
+                    cambio = true;
+                }
+            }
+        });
+        cambio
     }
 
-    fn dibujar_teclado_tactil(
-        ui: &mut egui::Ui,
-        pal: &Palette,
-        texto: &mut String,
-        max_len: usize,
-    ) {
-        let filas = ["QWERTYUIOP", "ASDFGHJKLÑ", "ZXCVBNM"];
-        ui.add_space(6.0);
-        glass_card(ui, pal, 16.0, egui::vec2(6.0, 8.0), |ui| {
-            let w = ui.available_width();
-            for fila in filas {
-                let chars: Vec<char> = fila.chars().collect();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let kw = ((w - 3.0 * (chars.len() as f32 - 1.0)) / chars.len() as f32).max(20.0);
-                    for ch in chars {
-                        let label = if texto.is_empty() || texto.ends_with(' ') {
-                            ch.to_string()
+    fn render_selector_avatar(&mut self, ui: &mut egui::Ui, pal: &Palette, perfil_id: u32) {
+        let p_snap = self.data.perfiles.iter().find(|p| p.id == perfil_id).cloned();
+        let Some(perfil) = p_snap else {
+            return;
+        };
+        let tex_actual = self.textura_avatar(perfil_id);
+        let tiene_foto = perfil.avatar_path.is_some();
+        let mut color_sel = perfil.avatar_color_idx;
+        let mut cerrar = false;
+        let mut reescanear = false;
+        let mut quitar = false;
+        let mut elegir_foto: Option<PathBuf> = None;
+
+        ui.add_space(10.0);
+        glass_card(ui, pal, 16.0, egui::vec2(14.0, 12.0), |ui| {
+            ui.horizontal(|ui| {
+                let (av_rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
+                dibujar_avatar_perfil(
+                    ui.painter(),
+                    av_rect.center(),
+                    24.0,
+                    perfil.avatar_color_idx,
+                    &perfil.nombre,
+                    tex_actual.as_ref(),
+                    pal.es_claro,
+                );
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(rich_bold("Imagen de perfil", pal.fs(14.0), pal.text_primary));
+                    ui.label(rich_reg(
+                        if tiene_foto {
+                            "Foto activa · puedes cambiarla abajo"
                         } else {
-                            ch.to_lowercase().to_string()
-                        };
-                        if boton_cristal(ui, pal, &label, 34.0, kw, false).clicked()
-                            && texto.chars().count() < max_len
-                        {
-                            texto.push_str(&label);
-                        }
+                            "Elige una foto o color de anillo"
+                        },
+                        pal.fs(11.0),
+                        pal.text_secondary,
+                    ));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if boton_cristal(ui, pal, "Cerrar", 28.0, 68.0, false).clicked() {
+                        cerrar = true;
                     }
                 });
-                ui.add_space(3.0);
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let w_sp = (w - 12.0) * 0.56;
-                let w_bk = (w - 12.0) * 0.44;
-                if boton_cristal(ui, pal, "Espacio", 34.0, w_sp, false).clicked()
-                    && texto.chars().count() < max_len
-                    && !texto.is_empty()
-                {
-                    texto.push(' ');
+            });
+
+            ui.add_space(10.0);
+            ui.label(rich_bold("COLOR DE ANILLO", pal.fs(11.0), pal.text_muted));
+            ui.add_space(6.0);
+            let cambio_color = Self::render_selector_colores_avatar(ui, pal, &mut color_sel);
+            if cambio_color {
+                if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
+                    p.avatar_color_idx = color_sel;
                 }
-                if boton_cristal(ui, pal, "Borrar", 34.0, w_bk, false).clicked() {
-                    texto.pop();
+                self.marcar_sucio();
+            }
+
+            ui.add_space(10.0);
+            let hw = (ui.available_width() - 8.0) * 0.5;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if boton_cristal(ui, pal, "Reescanear fotos", 32.0, if tiene_foto { hw } else { ui.available_width() }, false).clicked() {
+                    reescanear = true;
+                }
+                if tiene_foto && boton_peligro(ui, pal, "Quitar foto", 32.0, hw, false).clicked() {
+                    quitar = true;
                 }
             });
+
+            ui.add_space(10.0);
+            ui.label(rich_bold("FOTOS EN TU TELÉFONO", pal.fs(11.0), pal.text_muted));
+            ui.add_space(6.0);
+
+            if self.galeria_rutas.is_empty() {
+                let msg = if self.galeria_acceso_externo {
+                    "No se encontraron imágenes .jpg o .png en DCIM, Pictures ni Download. También puedes copiar una foto en Android/data/com.evan.ejercicios/files/avatars/ y pulsar Reescanear fotos."
+                } else {
+                    "Activa el permiso «Fotos y videos» en Ajustes de Android → Aplicaciones → Fitness Glass → Permisos, o copia una imagen (.jpg/.png) en Android/data/com.evan.ejercicios/files/avatars/ y pulsa Reescanear fotos."
+                };
+                ui.label(rich_reg(msg, pal.fs(11.0), pal.text_muted));
+            } else {
+                let gap = 8.0;
+                let cols = 3_usize;
+                let cell = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(58.0);
+                for chunk in self.galeria_rutas.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for path in chunk {
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(cell, cell), Sense::click());
+                            if let Some(Some(t)) = self.galeria_tex.get(path) {
+                                ui.painter().image(
+                                    t.id(),
+                                    r,
+                                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                ui.painter().rect_stroke(
+                                    r,
+                                    Rounding::same(cell * 0.16),
+                                    Stroke::new(1.0, pal.glass_rim_side),
+                                );
+                            } else {
+                                ui.painter().rect_filled(r, Rounding::same(cell * 0.16), pal.glass_surface_subtle);
+                                ui.painter().rect_stroke(r, Rounding::same(cell * 0.16), Stroke::new(1.0, pal.glass_rim_side));
+                                dibujar_icono(ui.painter(), r.center(), 20.0, Icono::Imagen, pal.text_muted);
+                            }
+                            if resp.clicked() {
+                                elegir_foto = Some(path.clone());
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            }
         });
+
+        if reescanear {
+            self.escanear_galeria();
+        }
+        if quitar {
+            self.quitar_foto_perfil(perfil_id);
+        }
+        if let Some(ruta) = elegir_foto {
+            self.aplicar_foto_perfil(perfil_id, &ruta);
+        }
+        if cerrar {
+            self.modal_selector_avatar = false;
+        }
     }
 
     fn vista_bienvenida(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let time = ui.ctx().input(|i| i.time);
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let anim_fx = anim && self.data.ajustes.fondo_animado;
         let hoy = self.hoy_idx();
         let logo_tex = self.logo_tex.clone();
         let perfiles_snap = self.data.perfiles.clone();
@@ -439,26 +727,17 @@ impl FitnessGlassApp {
         let mut ir_entreno = false;
         let mut cambiar_perfil: Option<u32> = None;
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
-        let float_y = if anim_fx { (time as f32 * 1.4).sin() * 3.5 } else { 0.0 };
         let (logo_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 132.0), Sense::hover());
-        dibujar_logo(
-            ui.painter(),
-            logo_tex.as_ref(),
-            logo_rect.center() + egui::vec2(0.0, float_y),
-            110.0,
-            pal,
-            time,
-            anim_fx,
-        );
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 124.0), Sense::hover());
+        dibujar_logo(ui.painter(), logo_tex.as_ref(), logo_rect.center(), 106.0, pal);
 
         ui.vertical_centered(|ui| {
             ui.label(rich_bold("Fitness Glass", pal.fs(28.0), pal.text_primary));
             ui.add_space(2.0);
             ui.label(rich_med(
-                "ENTRENAMIENTO PERSONAL DE PRECISIÓN",
+                "ENTRENAMIENTO PERSONAL",
                 pal.fs(11.0),
                 pal.text_muted,
             ));
@@ -466,16 +745,18 @@ impl FitnessGlassApp {
 
         ui.add_space(16.0);
 
-        glass_card(ui, pal, 24.0, egui::vec2(16.0, 15.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 15.0), |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(rich_bold("PERFILES", pal.fs(11.0), pal.text_muted));
                     ui.label(rich_bold("Selecciona quién entrena", pal.fs(16.0), pal.text_primary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if boton_cristal(ui, pal, "+ Persona", 31.0, 94.0, false).clicked() {
+                    let bw = ancho_chip(ui, pal, "+ Persona", 94.0);
+                    if boton_cristal(ui, pal, "+ Persona", 32.0, bw, false).clicked() {
                         self.modal_nueva_persona = !self.modal_nueva_persona;
                         self.nuevo_nombre_persona.clear();
+                        self.nuevo_avatar_color = self.data.perfiles.len() % 8;
                     }
                 });
             });
@@ -483,6 +764,7 @@ impl FitnessGlassApp {
 
             for p in &perfiles_snap {
                 let es_activo = p.id == activo_id;
+                let tex_p = self.textura_avatar(p.id);
                 let fill = if es_activo {
                     pal.accent_glow
                 } else {
@@ -496,20 +778,21 @@ impl FitnessGlassApp {
 
                 let resp = egui::Frame::none()
                     .fill(fill)
-                    .stroke(Stroke::new(if es_activo { 1.3 } else { 0.9 }, border))
-                    .rounding(Rounding::same(16.0))
+                    .stroke(Stroke::new(if es_activo { 1.3 } else { 1.0 }, border))
+                    .rounding(Rounding::same(14.0))
                     .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let (av_rect, _) =
                                 ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::hover());
-                            Self::dibujar_avatar(
+                            dibujar_avatar_perfil(
                                 ui.painter(),
                                 av_rect.center(),
                                 20.0,
                                 p.avatar_color_idx,
                                 &p.nombre,
+                                tex_p.as_ref(),
                                 pal.es_claro,
                             );
 
@@ -540,7 +823,7 @@ impl FitnessGlassApp {
                                         dibujar_icono(
                                             ui.painter(),
                                             cr.center(),
-                                            13.5,
+                                            13.0,
                                             Icono::Check,
                                             pal.on_accent,
                                         );
@@ -565,13 +848,13 @@ impl FitnessGlassApp {
 
         ui.add_space(12.0);
 
-        glass_card_hero(ui, pal, 22.0, egui::vec2(16.0, 14.0), time, anim_fx, |ui| {
+        glass_card_hero(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
             ui.label(rich_bold(
                 format!("SESIÓN DE HOY · {}", DIAS_LARGO[hoy].to_uppercase()),
                 pal.fs(11.0),
                 pal.accent,
             ));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             if let Some(pd) = &rutina_hoy {
                 let titulo = if pd.activo {
                     pd.nombre_rutina.as_str()
@@ -595,7 +878,7 @@ impl FitnessGlassApp {
         ui.add_space(16.0);
 
         let w = ui.available_width();
-        if boton_cristal(ui, pal, "Entrar al panel", 50.0, w, true).clicked() {
+        if boton_cristal(ui, pal, "Entrar al panel", 48.0, w, true).clicked() {
             entrar = true;
         }
         ui.add_space(8.0);
@@ -624,7 +907,7 @@ impl FitnessGlassApp {
 
     fn render_form_nueva_persona(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.add_space(8.0);
-        glass_card(ui, pal, 18.0, egui::vec2(12.0, 12.0), |ui| {
+        glass_card(ui, pal, 16.0, egui::vec2(12.0, 12.0), |ui| {
             ui.label(rich_bold("Nuevo perfil", pal.fs(14.0), pal.accent));
             ui.add_space(6.0);
             ui.add(
@@ -636,37 +919,33 @@ impl FitnessGlassApp {
             );
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for chip in ["Evan", "Sofía", "Alex", "Invitado"] {
-                    if boton_cristal(ui, pal, chip, 28.0, 74.0, false).clicked() {
+                    let bw = ancho_chip(ui, pal, chip, 68.0);
+                    if boton_cristal(ui, pal, chip, 28.0, bw, false).clicked() {
                         self.nuevo_nombre_persona = chip.into();
                     }
                 }
-                let kb_lbl = if self.mostrar_teclado_persona {
-                    "Ocultar"
-                } else {
-                    "Teclado"
-                };
-                if boton_cristal(ui, pal, kb_lbl, 28.0, 78.0, self.mostrar_teclado_persona)
-                    .clicked()
-                {
-                    self.mostrar_teclado_persona = !self.mostrar_teclado_persona;
-                }
             });
-            if self.mostrar_teclado_persona {
-                Self::dibujar_teclado_tactil(ui, pal, &mut self.nuevo_nombre_persona, 18);
-            }
+
+            ui.add_space(8.0);
+            ui.label(rich_bold("COLOR DE AVATAR", pal.fs(11.0), pal.text_muted));
+            ui.add_space(4.0);
+            Self::render_selector_colores_avatar(ui, pal, &mut self.nuevo_avatar_color);
 
             ui.add_space(8.0);
             ui.label(rich_bold("OBJETIVO", pal.fs(11.0), pal.text_muted));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for obj in ObjetivoPersona::todos() {
+                    let bw = ancho_chip(ui, pal, obj.nombre(), 76.0);
                     if boton_cristal(
                         ui,
                         pal,
                         obj.nombre(),
                         30.0,
-                        86.0,
+                        bw,
                         self.nuevo_objetivo == obj,
                     )
                     .clicked()
@@ -675,12 +954,15 @@ impl FitnessGlassApp {
                     }
                 }
             });
+
             ui.add_space(6.0);
             ui.label(rich_bold("NIVEL", pal.fs(11.0), pal.text_muted));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for nv in NivelPersona::todos() {
-                    if boton_cristal(ui, pal, nv.nombre(), 30.0, 96.0, self.nuevo_nivel == nv)
+                    let bw = ancho_chip(ui, pal, nv.nombre(), 84.0);
+                    if boton_cristal(ui, pal, nv.nombre(), 30.0, bw, self.nuevo_nivel == nv)
                         .clicked()
                     {
                         self.nuevo_nivel = nv;
@@ -691,29 +973,27 @@ impl FitnessGlassApp {
             ui.add_space(10.0);
             let half = (ui.available_width() - 8.0) * 0.5;
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if boton_cristal(ui, pal, "Cancelar", 36.0, half, false).clicked() {
                     self.modal_nueva_persona = false;
-                    self.mostrar_teclado_persona = false;
                 }
                 if boton_cristal(ui, pal, "Guardar perfil", 36.0, half, true).clicked() {
                     let nombre = self.nuevo_nombre_persona.trim();
                     if !nombre.is_empty() {
                         let id = self.data.siguiente_perfil_id;
                         self.data.siguiente_perfil_id += 1;
-                        let color_idx = self.data.perfiles.len();
                         let p = data::crear_perfil_nuevo(
                             id,
                             nombre.to_string(),
                             self.nuevo_objetivo,
                             self.nuevo_nivel,
-                            color_idx,
+                            self.nuevo_avatar_color,
                             &self.data.catalogo,
                             self.data.ajustes.descanso_default_secs,
                         );
                         self.data.perfiles.push(p);
                         self.data.perfil_activo_id = id;
                         self.modal_nueva_persona = false;
-                        self.mostrar_teclado_persona = false;
                         self.nuevo_nombre_persona.clear();
                         self.marcar_sucio();
                         self.notificar("Perfil creado");
@@ -724,11 +1004,10 @@ impl FitnessGlassApp {
     }
 
     fn vista_inicio(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let time = ui.ctx().input(|i| i.time);
-        let anim_fx = self.data.ajustes.animaciones_fluidas && self.data.ajustes.fondo_animado;
         let hoy = self.hoy_idx();
         let saludo = storage::saludo_por_hora(self.data.ajustes.zona_horaria_horas);
         let perfil = self.perfil_activo().clone();
+        let tex_activo = self.textura_avatar(perfil.id);
         let dias_activos = perfil.dias_activos();
         let ejs_activos = perfil.ejercicios_activos();
         let total_sesiones = perfil.historial.len();
@@ -737,19 +1016,24 @@ impl FitnessGlassApp {
         let plan_hoy = perfil.plan_semanal.iter().find(|p| p.dia_idx == hoy).cloned();
 
         let mut go_bienvenida = false;
+        let mut go_avatar = false;
         let mut go_entreno: Option<Option<usize>> = None;
         let mut tap_dia: Option<usize> = None;
 
         ui.horizontal(|ui| {
-            let (av, _) = ui.allocate_exact_size(egui::vec2(46.0, 46.0), Sense::hover());
-            Self::dibujar_avatar(
+            let (av, av_resp) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::click());
+            dibujar_avatar_perfil(
                 ui.painter(),
                 av.center(),
                 22.0,
                 perfil.avatar_color_idx,
                 &perfil.nombre,
+                tex_activo.as_ref(),
                 pal.es_claro,
             );
+            if av_resp.clicked() {
+                go_avatar = true;
+            }
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.label(rich_med(
@@ -770,7 +1054,8 @@ impl FitnessGlassApp {
                 ));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if boton_cristal(ui, pal, "Perfiles", 32.0, 78.0, false).clicked() {
+                let bw = ancho_chip(ui, pal, "Perfiles", 78.0);
+                if boton_cristal(ui, pal, "Perfiles", 32.0, bw, false).clicked() {
                     go_bienvenida = true;
                 }
             });
@@ -778,7 +1063,7 @@ impl FitnessGlassApp {
 
         ui.add_space(14.0);
 
-        glass_card_hero(ui, pal, 24.0, egui::vec2(18.0, 16.0), time, anim_fx, |ui| {
+        glass_card_hero(ui, pal, 20.0, egui::vec2(16.0, 16.0), |ui| {
             let activo_hoy = plan_hoy.as_ref().map(|p| p.activo).unwrap_or(false);
             badge_pill(
                 ui,
@@ -816,43 +1101,41 @@ impl FitnessGlassApp {
             }
         });
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        let gap = 8.0;
+        let gap = 10.0;
         let card_w = (ui.available_width() - gap) * 0.5;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (val, lbl, col) in [
+        for fila in [
+            [
                 (format!("{dias_activos}/7"), "DÍAS / SEMANA", pal.accent),
                 (format!("{ejs_activos}"), "EJERC. ACTIVOS", pal.accent_soft),
-            ] {
-                ui.allocate_ui(egui::vec2(card_w, 68.0), |ui| {
-                    glass_card(ui, pal, 18.0, egui::vec2(12.0, 10.0), |ui| {
-                        ui.label(rich_bold(val, pal.fs(24.0), col));
-                        ui.label(rich_med(lbl, pal.fs(11.0), pal.text_muted));
-                    });
-                });
-            }
-        });
-        ui.add_space(gap);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (val, lbl, col) in [
+            ],
+            [
                 (format!("{total_sesiones}"), "SESIONES", pal.success),
                 (format!("{total_series}"), "SERIES TOTALES", pal.warning),
-            ] {
-                ui.allocate_ui(egui::vec2(card_w, 68.0), |ui| {
-                    glass_card(ui, pal, 18.0, egui::vec2(12.0, 10.0), |ui| {
-                        ui.label(rich_bold(val, pal.fs(24.0), col));
-                        ui.label(rich_med(lbl, pal.fs(11.0), pal.text_muted));
-                    });
-                });
-            }
-        });
+            ],
+        ] {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (val, lbl, col) in fila {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(card_w, 72.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.set_width(card_w);
+                            glass_card(ui, pal, 16.0, egui::vec2(14.0, 12.0), |ui| {
+                                ui.label(rich_bold(val, pal.fs(24.0), col));
+                                ui.add_space(2.0);
+                                ui.label(rich_med(lbl, pal.fs(11.0), pal.text_muted));
+                            });
+                        },
+                    );
+                }
+            });
+            ui.add_space(gap);
+        }
 
-        ui.add_space(12.0);
-
-        glass_card(ui, pal, 22.0, egui::vec2(14.0, 14.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(14.0, 14.0), |ui| {
             ui.horizontal(|ui| {
                 ui.label(rich_bold("PLAN SEMANAL", pal.fs(11.0), pal.text_muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -861,7 +1144,7 @@ impl FitnessGlassApp {
             });
             ui.add_space(10.0);
             let w = ui.available_width();
-            let pw = (w - 6.0 * 5.0) / 7.0;
+            let pw = ((w - 5.0 * 6.0) / 7.0).max(24.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 for d in 0..7 {
@@ -883,19 +1166,10 @@ impl FitnessGlassApp {
                     let stroke = if es_hoy {
                         Stroke::new(1.3, pal.accent)
                     } else {
-                        Stroke::new(0.8, pal.glass_rim_side)
+                        Stroke::new(1.0, pal.glass_rim_side)
                     };
-                    ui.painter().rect_filled(r, Rounding::same(14.0), fill);
-                    ui.painter().rect_stroke(r, Rounding::same(14.0), stroke);
-                    if es_hoy {
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(r.left() + 8.0, r.top() + 1.0),
-                                egui::pos2(r.right() - 8.0, r.top() + 1.0),
-                            ],
-                            Stroke::new(1.4, pal.glass_highlight),
-                        );
-                    }
+                    ui.painter().rect_filled(r, Rounding::same(12.0), fill);
+                    ui.painter().rect_stroke(r, Rounding::same(12.0), stroke);
                     ui.painter().text(
                         snap_pos(ui.painter(), egui::pos2(r.center().x, r.top() + 20.0)),
                         egui::Align2::CENTER_CENTER,
@@ -910,7 +1184,7 @@ impl FitnessGlassApp {
                     let dot_col = if activo {
                         pal.accent
                     } else {
-                        Color32::from_rgba_unmultiplied(128, 140, 160, 66)
+                        Color32::from_rgba_unmultiplied(128, 140, 160, 72)
                     };
                     ui.painter()
                         .circle_filled(egui::pos2(r.center().x, r.bottom() - 14.0), 3.3, dot_col);
@@ -921,9 +1195,9 @@ impl FitnessGlassApp {
             });
         });
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
             ui.horizontal(|ui| {
                 ui.label(rich_bold("HISTORIAL RECIENTE", pal.fs(11.0), pal.text_muted));
                 if total_mins > 0 {
@@ -951,7 +1225,7 @@ impl FitnessGlassApp {
                         let x1 = ui.available_rect_before_wrap().right();
                         ui.painter().line_segment(
                             [egui::pos2(x0, y), egui::pos2(x1, y)],
-                            Stroke::new(0.7, pal.glass_rim_bottom),
+                            Stroke::new(0.8, pal.glass_rim_bottom),
                         );
                         ui.add_space(6.0);
                     }
@@ -994,6 +1268,11 @@ impl FitnessGlassApp {
         if go_bienvenida {
             self.ir_a(Pantalla::Bienvenida);
         }
+        if go_avatar {
+            self.ir_a(Pantalla::Ajustes);
+            self.modal_selector_avatar = true;
+            self.escanear_galeria();
+        }
         if let Some(modo) = go_entreno {
             self.modo_entreno_dia = modo;
             self.entreno_ej_idx = 0;
@@ -1018,7 +1297,7 @@ impl FitnessGlassApp {
         ));
         ui.add_space(12.0);
 
-        glass_card(ui, pal, 20.0, egui::vec2(14.0, 12.0), |ui| {
+        glass_card(ui, pal, 18.0, egui::vec2(14.0, 12.0), |ui| {
             ui.label(rich_bold("PLANTILLAS RÁPIDAS", pal.fs(11.0), pal.text_muted));
             ui.add_space(8.0);
             let mut aplicar = None;
@@ -1055,7 +1334,7 @@ impl FitnessGlassApp {
         let d_sel = self.dia_seleccionado;
         let idx = self.data.perfil_activo_idx();
         let w = ui.available_width();
-        let pw = (w - 6.0 * 5.0) / 7.0;
+        let pw = ((w - 5.0 * 6.0) / 7.0).max(24.0);
         let mut nuevo_dia = d_sel;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
@@ -1076,15 +1355,11 @@ impl FitnessGlassApp {
                     pal.glass_surface_subtle
                 };
                 let stroke = Stroke::new(
-                    if sel { 1.3 } else { 0.8 },
-                    if sel {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 170)
-                    } else {
-                        pal.glass_rim_side
-                    },
+                    if sel { 1.3 } else { 1.0 },
+                    if sel { pal.accent } else { pal.glass_rim_side },
                 );
-                ui.painter().rect_filled(r, Rounding::same(14.0), fill);
-                ui.painter().rect_stroke(r, Rounding::same(14.0), stroke);
+                ui.painter().rect_filled(r, Rounding::same(12.0), fill);
+                ui.painter().rect_stroke(r, Rounding::same(12.0), stroke);
                 ui.painter().text(
                     snap_pos(ui.painter(), egui::pos2(r.center().x, r.top() + 20.0)),
                     egui::Align2::CENTER_CENTER,
@@ -1127,7 +1402,7 @@ impl FitnessGlassApp {
             .iter_mut()
             .find(|p| p.dia_idx == d_cur)
         {
-            glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
+            glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(rich_bold(DIAS_LARGO[d_cur], pal.fs(20.0), pal.text_primary));
@@ -1156,6 +1431,7 @@ impl FitnessGlassApp {
                     ui.label(rich_bold("ENFOQUE", pal.fs(11.0), pal.text_muted));
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                         for nombre in [
                             "Full Body",
                             "Torso",
@@ -1165,7 +1441,8 @@ impl FitnessGlassApp {
                             "Core/Cardio",
                         ] {
                             let sel = pd.nombre_rutina == nombre;
-                            if boton_cristal(ui, pal, nombre, 30.0, 102.0, sel).clicked() {
+                            let bw = ancho_chip(ui, pal, nombre, 76.0);
+                            if boton_cristal(ui, pal, nombre, 30.0, bw, sel).clicked() {
                                 pd.nombre_rutina = nombre.into();
                                 changed = true;
                             }
@@ -1195,14 +1472,14 @@ impl FitnessGlassApp {
                         let resp = egui::Frame::none()
                             .fill(row_col)
                             .stroke(Stroke::new(
-                                if incluido { 1.1 } else { 0.8 },
+                                if incluido { 1.2 } else { 1.0 },
                                 if incluido {
                                     pal.accent_line
                                 } else {
                                     pal.glass_rim_side
                                 },
                             ))
-                            .rounding(Rounding::same(14.0))
+                            .rounding(Rounding::same(13.0))
                             .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
@@ -1311,7 +1588,8 @@ impl FitnessGlassApp {
                 ));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if boton_cristal(ui, pal, "+ Crear", 34.0, 84.0, true).clicked() {
+                let bw = ancho_chip(ui, pal, "+ Crear", 84.0);
+                if boton_cristal(ui, pal, "+ Crear", 34.0, bw, true).clicked() {
                     self.modal_nuevo_ejercicio = !self.modal_nuevo_ejercicio;
                     self.nuevo_ej_nombre.clear();
                 }
@@ -1321,7 +1599,7 @@ impl FitnessGlassApp {
         ui.add_space(10.0);
 
         if self.modal_nuevo_ejercicio {
-            glass_card(ui, pal, 20.0, egui::vec2(14.0, 12.0), |ui| {
+            glass_card(ui, pal, 18.0, egui::vec2(14.0, 12.0), |ui| {
                 ui.label(rich_bold("Nuevo ejercicio propio", pal.fs(14.0), pal.accent));
                 ui.add_space(6.0);
                 ui.add(
@@ -1331,30 +1609,20 @@ impl FitnessGlassApp {
                         .desired_width(ui.available_width())
                         .margin(egui::Margin::symmetric(10.0, 8.0)),
                 );
-                ui.add_space(6.0);
-                let kb_lbl = if self.mostrar_teclado_ej {
-                    "Ocultar teclado"
-                } else {
-                    "Teclado táctil"
-                };
-                if boton_cristal(ui, pal, kb_lbl, 28.0, 130.0, self.mostrar_teclado_ej).clicked() {
-                    self.mostrar_teclado_ej = !self.mostrar_teclado_ej;
-                }
-                if self.mostrar_teclado_ej {
-                    Self::dibujar_teclado_tactil(ui, pal, &mut self.nuevo_ej_nombre, 26);
-                }
 
                 ui.add_space(8.0);
                 ui.label(rich_bold("CATEGORÍA", pal.fs(11.0), pal.text_muted));
-                ui.add_space(3.0);
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     for cat in CategoriaEjercicio::todos() {
+                        let bw = ancho_chip(ui, pal, cat.nombre(), 68.0);
                         if boton_cristal(
                             ui,
                             pal,
                             cat.nombre(),
                             28.0,
-                            74.0,
+                            bw,
                             self.nuevo_ej_cat == cat,
                         )
                         .clicked()
@@ -1365,9 +1633,10 @@ impl FitnessGlassApp {
                 });
                 ui.add_space(6.0);
                 ui.label(rich_bold("MEDICIÓN", pal.fs(11.0), pal.text_muted));
-                ui.add_space(3.0);
+                ui.add_space(4.0);
                 let hw = (ui.available_width() - 8.0) * 0.5;
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if boton_cristal(
                         ui,
                         pal,
@@ -1395,9 +1664,9 @@ impl FitnessGlassApp {
                 });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if boton_cristal(ui, pal, "Cancelar", 36.0, hw, false).clicked() {
                         self.modal_nuevo_ejercicio = false;
-                        self.mostrar_teclado_ej = false;
                     }
                     if boton_cristal(ui, pal, "Añadir", 36.0, hw, true).clicked() {
                         let nombre = self.nuevo_ej_nombre.trim();
@@ -1429,7 +1698,6 @@ impl FitnessGlassApp {
                                 });
                             }
                             self.modal_nuevo_ejercicio = false;
-                            self.mostrar_teclado_ej = false;
                             self.nuevo_ej_nombre.clear();
                             self.marcar_sucio();
                             self.notificar("Ejercicio añadido");
@@ -1441,11 +1709,14 @@ impl FitnessGlassApp {
         }
 
         ui.horizontal_wrapped(|ui| {
-            if boton_cristal(ui, pal, "Todos", 29.0, 66.0, self.filtro_cat.is_none()).clicked() {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            let bw_all = ancho_chip(ui, pal, "Todos", 64.0);
+            if boton_cristal(ui, pal, "Todos", 29.0, bw_all, self.filtro_cat.is_none()).clicked() {
                 self.filtro_cat = None;
             }
             for cat in CategoriaEjercicio::todos() {
-                if boton_cristal(ui, pal, cat.nombre(), 29.0, 74.0, self.filtro_cat == Some(cat))
+                let bw = ancho_chip(ui, pal, cat.nombre(), 68.0);
+                if boton_cristal(ui, pal, cat.nombre(), 29.0, bw, self.filtro_cat == Some(cat))
                     .clicked()
                 {
                     self.filtro_cat = Some(cat);
@@ -1496,7 +1767,7 @@ impl FitnessGlassApp {
                 0.0
             };
 
-            glass_card(ui, pal, 18.0, egui::vec2(14.0, 11.0), |ui| {
+            glass_card(ui, pal, 16.0, egui::vec2(14.0, 11.0), |ui| {
                 ui.horizontal(|ui| {
                     let text_area = ui.vertical(|ui| {
                         ui.label(rich_bold(&ej.nombre, pal.fs(14.0), pal.text_primary));
@@ -1646,7 +1917,8 @@ impl FitnessGlassApp {
                             } else {
                                 "Eliminar ejercicio"
                             };
-                            if boton_peligro(ui, pal, txt, 32.0, 148.0, conf).clicked() {
+                            let bw = ancho_chip(ui, pal, txt, 148.0);
+                            if boton_peligro(ui, pal, txt, 32.0, bw, conf).clicked() {
                                 if conf {
                                     borrar_custom_id = Some(ej.id);
                                     self.confirmar_borrar_ej = None;
@@ -1681,7 +1953,6 @@ impl FitnessGlassApp {
     fn vista_entreno(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let time = ui.ctx().input(|i| i.time);
         let anim = self.data.ajustes.animaciones_fluidas;
-        let anim_fx = anim && self.data.ajustes.fondo_animado;
         let hoy = self.hoy_idx();
         let cola = self.cola_entreno_ids();
         if self.entreno_ej_idx >= cola.len() && !cola.is_empty() {
@@ -1689,6 +1960,7 @@ impl FitnessGlassApp {
         }
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let hoy_sel = self.modo_entreno_dia == Some(hoy);
             let libre_sel = self.modo_entreno_dia.is_none();
             let hw = (ui.available_width() - 8.0) * 0.5;
@@ -1709,7 +1981,7 @@ impl FitnessGlassApp {
         ui.add_space(12.0);
 
         if cola.is_empty() {
-            glass_card(ui, pal, 22.0, egui::vec2(18.0, 24.0), |ui| {
+            glass_card(ui, pal, 20.0, egui::vec2(18.0, 24.0), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(rich_bold("Sin ejercicios activos", pal.fs(16.0), pal.text_primary));
                     ui.add_space(6.0);
@@ -1754,7 +2026,7 @@ impl FitnessGlassApp {
             _ => ("Ejercicio".into(), String::new()),
         };
 
-        glass_card_hero(ui, pal, 26.0, egui::vec2(16.0, 18.0), time, anim_fx, |ui| {
+        glass_card_hero(ui, pal, 22.0, egui::vec2(16.0, 18.0), |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(rich_bold(ej_nombre, pal.fs(20.0), pal.text_primary));
                 ui.add_space(2.0);
@@ -1798,6 +2070,7 @@ impl FitnessGlassApp {
 
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     for s in [30_u64, 45, 60, 90, 120] {
                         let sel = self.duracion_actual.as_secs() == s;
                         if boton_cristal(ui, pal, &format!("{s}s"), 30.0, 56.0, sel).clicked() {
@@ -1814,6 +2087,7 @@ impl FitnessGlassApp {
                 let w_main = (w - 8.0) * 0.56;
                 let w_sec = (w - 8.0) * 0.44;
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     let lbl = if self.corriendo { "Pausar" } else { "Iniciar" };
                     if boton_cristal(ui, pal, lbl, 46.0, w_main, true).clicked() {
                         if self.restante.is_zero() {
@@ -1839,6 +2113,7 @@ impl FitnessGlassApp {
                 ui.add_space(8.0);
                 let w_half = (w - 8.0) * 0.5;
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if boton_cristal(ui, pal, "+1 Serie hecha", 40.0, w_half, false).clicked() {
                         self.registrar_serie();
                     }
@@ -1856,7 +2131,7 @@ impl FitnessGlassApp {
         let mut jump_to: Option<usize> = None;
         let mut do_finish = false;
 
-        glass_card(ui, pal, 22.0, egui::vec2(14.0, 12.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(14.0, 12.0), |ui| {
             let ratio_target = self.ejercicios_completados.len() as f32 / cola.len().max(1) as f32;
             let ratio_anim = if anim {
                 ui.ctx()
@@ -1910,14 +2185,14 @@ impl FitnessGlassApp {
                 let resp = egui::Frame::none()
                     .fill(fill)
                     .stroke(Stroke::new(
-                        if actual { 1.2 } else { 0.8 },
+                        if actual { 1.2 } else { 1.0 },
                         if actual {
                             pal.accent_line
                         } else {
                             pal.glass_rim_side
                         },
                     ))
-                    .rounding(Rounding::same(13.0))
+                    .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::symmetric(11.0, 8.0))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
@@ -1981,61 +2256,84 @@ impl FitnessGlassApp {
     }
 
     fn vista_ajustes(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let time = ui.ctx().input(|i| i.time);
         let anim = self.data.ajustes.animaciones_fluidas;
-        let anim_fx = anim && self.data.ajustes.fondo_animado;
         let logo_tex = self.logo_tex.clone();
         let estado_txt = self.estado_guardado.clone();
 
         ui.label(rich_bold("PREFERENCIAS", pal.fs(11.0), pal.text_muted));
         ui.label(rich_bold("Ajustes y temas", pal.fs(24.0), pal.text_primary));
         ui.label(rich_reg(
-            "Personaliza apariencia, tipografía Roboto y perfiles",
+            "Personaliza apariencia, imagen de perfil y colores",
             pal.fs(12.0),
             pal.text_secondary,
         ));
         ui.add_space(12.0);
 
         let idx = self.data.perfil_activo_idx();
-        let mut changed = false;
+        let perfil_id = self.data.perfiles[idx].id;
+        let perfil_nombre = self.data.perfiles[idx].nombre.clone();
+        let perfil_color = self.data.perfiles[idx].avatar_color_idx;
+        let perfil_objetivo = self.data.perfiles[idx].objetivo;
+        let perfil_nivel = self.data.perfiles[idx].nivel;
+        let tiene_varios = self.data.perfiles.len() > 1;
+        let tex_activo = self.textura_avatar(perfil_id);
 
-        glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
+        let mut changed = false;
+        let mut abrir_avatar = false;
+
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
+            ui.label(rich_bold("PERSONA ACTIVA", pal.fs(11.0), pal.text_muted));
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(rich_bold("PERSONA ACTIVA", pal.fs(11.0), pal.text_muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if boton_cristal(ui, pal, "Renombrar", 28.0, 92.0, false).clicked() {
-                        self.modal_editar_nombre = !self.modal_editar_nombre;
-                        self.edit_nombre_persona = self.data.perfiles[idx].nombre.clone();
-                    }
+                let (av_rect, av_resp) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::click());
+                dibujar_avatar_perfil(
+                    ui.painter(),
+                    av_rect.center(),
+                    24.0,
+                    perfil_color,
+                    &perfil_nombre,
+                    tex_activo.as_ref(),
+                    pal.es_claro,
+                );
+                if av_resp.clicked() {
+                    abrir_avatar = true;
+                }
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(rich_bold(&perfil_nombre, pal.fs(20.0), pal.text_primary));
+                    ui.label(rich_reg(
+                        format!("{} · {}", perfil_objetivo.nombre(), perfil_nivel.nombre()),
+                        pal.fs(12.0),
+                        pal.text_secondary,
+                    ));
                 });
             });
-            ui.add_space(4.0);
-            ui.label(rich_bold(
-                &self.data.perfiles[idx].nombre,
-                pal.fs(20.0),
-                pal.accent,
-            ));
+
+            ui.add_space(10.0);
+            let hw = (ui.available_width() - 8.0) * 0.5;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if boton_cristal(ui, pal, "Cambiar foto", 34.0, hw, false).clicked() {
+                    abrir_avatar = true;
+                }
+                if boton_cristal(ui, pal, "Renombrar", 34.0, hw, false).clicked() {
+                    self.modal_editar_nombre = !self.modal_editar_nombre;
+                    self.edit_nombre_persona = perfil_nombre.clone();
+                }
+            });
+
+            if self.modal_selector_avatar {
+                self.render_selector_avatar(ui, pal, perfil_id);
+            }
 
             if self.modal_editar_nombre {
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.edit_nombre_persona)
                         .font(font_reg(pal.fs(14.0)))
                         .desired_width(ui.available_width())
                         .margin(egui::Margin::symmetric(10.0, 8.0)),
                 );
-                ui.add_space(6.0);
-                let kb = if self.mostrar_teclado_editar {
-                    "Ocultar teclado"
-                } else {
-                    "Teclado táctil"
-                };
-                if boton_cristal(ui, pal, kb, 28.0, 128.0, self.mostrar_teclado_editar).clicked() {
-                    self.mostrar_teclado_editar = !self.mostrar_teclado_editar;
-                }
-                if self.mostrar_teclado_editar {
-                    Self::dibujar_teclado_tactil(ui, pal, &mut self.edit_nombre_persona, 18);
-                }
                 ui.add_space(6.0);
                 if boton_cristal(ui, pal, "Aplicar nombre", 34.0, ui.available_width(), true)
                     .clicked()
@@ -2044,7 +2342,6 @@ impl FitnessGlassApp {
                     if !limpio.is_empty() {
                         self.data.perfiles[idx].nombre = limpio.into();
                         self.modal_editar_nombre = false;
-                        self.mostrar_teclado_editar = false;
                         changed = true;
                         self.notificar("Nombre actualizado");
                     }
@@ -2053,11 +2350,13 @@ impl FitnessGlassApp {
 
             ui.add_space(10.0);
             ui.label(rich_bold("OBJETIVO", pal.fs(11.0), pal.text_muted));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for obj in ObjetivoPersona::todos() {
                     let sel = self.data.perfiles[idx].objetivo == obj;
-                    if boton_cristal(ui, pal, obj.nombre(), 30.0, 86.0, sel).clicked() {
+                    let bw = ancho_chip(ui, pal, obj.nombre(), 76.0);
+                    if boton_cristal(ui, pal, obj.nombre(), 30.0, bw, sel).clicked() {
                         self.data.perfiles[idx].objetivo = obj;
                         changed = true;
                     }
@@ -2066,11 +2365,13 @@ impl FitnessGlassApp {
 
             ui.add_space(8.0);
             ui.label(rich_bold("NIVEL", pal.fs(11.0), pal.text_muted));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for nv in NivelPersona::todos() {
                     let sel = self.data.perfiles[idx].nivel == nv;
-                    if boton_cristal(ui, pal, nv.nombre(), 30.0, 96.0, sel).clicked() {
+                    let bw = ancho_chip(ui, pal, nv.nombre(), 84.0);
+                    if boton_cristal(ui, pal, nv.nombre(), 30.0, bw, sel).clicked() {
                         self.data.perfiles[idx].nivel = nv;
                         changed = true;
                     }
@@ -2078,13 +2379,14 @@ impl FitnessGlassApp {
             });
 
             ui.add_space(10.0);
-            let hw = (ui.available_width() - 8.0) * 0.5;
             ui.horizontal(|ui| {
-                if boton_cristal(ui, pal, "+ Nueva persona", 36.0, hw, false).clicked() {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if boton_cristal(ui, pal, "+ Nueva persona", 36.0, if tiene_varios { hw } else { ui.available_width() }, false).clicked() {
                     self.modal_nueva_persona = !self.modal_nueva_persona;
                     self.nuevo_nombre_persona.clear();
+                    self.nuevo_avatar_color = self.data.perfiles.len() % 8;
                 }
-                if self.data.perfiles.len() > 1 {
+                if tiene_varios {
                     let lbl = if self.confirmar_borrar_perfil {
                         "Confirmar borrar"
                     } else {
@@ -2094,6 +2396,7 @@ impl FitnessGlassApp {
                     {
                         if self.confirmar_borrar_perfil {
                             let del_id = self.data.perfiles[idx].id;
+                            self.quitar_foto_perfil(del_id);
                             self.data.perfiles.retain(|p| p.id != del_id);
                             self.data.perfil_activo_id = self.data.perfiles[0].id;
                             self.confirmar_borrar_perfil = false;
@@ -2111,10 +2414,17 @@ impl FitnessGlassApp {
             }
         });
 
+        if abrir_avatar {
+            self.modal_selector_avatar = !self.modal_selector_avatar;
+            if self.modal_selector_avatar {
+                self.escanear_galeria();
+            }
+        }
+
         ui.add_space(12.0);
 
-        glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.label(rich_bold("TEMAS LIQUID GLASS (8)", pal.fs(11.0), pal.text_muted));
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
+            ui.label(rich_bold("TEMAS SÓLIDOS (12)", pal.fs(11.0), pal.text_muted));
             ui.add_space(8.0);
             let modos = ModoFondo::todos();
             let gap = 8.0;
@@ -2134,15 +2444,22 @@ impl FitnessGlassApp {
             }
 
             ui.add_space(6.0);
-            ui.label(rich_bold("COLOR DE ACENTO (7)", pal.fs(11.0), pal.text_muted));
+            ui.label(rich_bold("COLOR DE ACENTO (14)", pal.fs(11.0), pal.text_muted));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for tema in TemaAcento::todos() {
                     let sel = self.data.ajustes.acento == tema;
                     let col = accent_swatch(tema, pal.es_claro);
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(102.0, 32.0), Sense::click());
+                    let galley = ui.painter().layout_no_wrap(
+                        tema.nombre().to_owned(),
+                        font_reg(pal.fs(12.0)),
+                        pal.text_primary,
+                    );
+                    let pill_w = (galley.size().x + 38.0).max(86.0);
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(pill_w, 32.0), Sense::click());
                     let fill = if sel {
-                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 36)
+                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 38)
                     } else {
                         pal.glass_surface_subtle
                     };
@@ -2151,17 +2468,18 @@ impl FitnessGlassApp {
                         r,
                         Rounding::same(11.0),
                         Stroke::new(
-                            if sel { 1.4 } else { 0.8 },
+                            if sel { 1.5 } else { 1.0 },
                             if sel { col } else { pal.glass_rim_side },
                         ),
                     );
                     ui.painter()
                         .circle_filled(egui::pos2(r.left() + 14.0, r.center().y), 5.5, col);
-                    ui.painter().text(
-                        snap_pos(ui.painter(), egui::pos2(r.left() + 26.0, r.center().y)),
-                        egui::Align2::LEFT_CENTER,
-                        tema.nombre(),
-                        font_reg(pal.fs(12.0)),
+                    ui.painter().galley(
+                        snap_pos(
+                            ui.painter(),
+                            egui::pos2(r.left() + 26.0, r.center().y - galley.size().y * 0.5),
+                        ),
+                        galley,
                         pal.text_primary,
                     );
                     if resp.clicked() {
@@ -2174,7 +2492,7 @@ impl FitnessGlassApp {
             ui.add_space(12.0);
             ui.label(rich_med(
                 format!(
-                    "Densidad del cristal: {:.0}%",
+                    "Contraste de tarjetas: {:.0}%",
                     self.data.ajustes.intensidad_cristal * 100.0
                 ),
                 pal.fs(12.0),
@@ -2226,7 +2544,7 @@ impl FitnessGlassApp {
 
         ui.add_space(12.0);
 
-        glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
             ui.label(rich_bold(
                 "ENTRENAMIENTO Y RENDIMIENTO",
                 pal.fs(11.0),
@@ -2246,7 +2564,7 @@ impl FitnessGlassApp {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(rich_med(
-                    "Fondo líquido en movimiento",
+                    "Resplandor sutil en el fondo",
                     pal.fs(12.0),
                     pal.text_secondary,
                 ));
@@ -2342,14 +2660,22 @@ impl FitnessGlassApp {
 
             ui.add_space(4.0);
             ui.label(rich_med(
-                format!("Margen inferior (gestos): {:.0}", self.data.ajustes.margen_inferior),
+                format!(
+                    "Margen inferior (botones/gestos): {:.0}",
+                    self.data.ajustes.margen_inferior
+                ),
                 pal.fs(12.0),
                 pal.text_secondary,
+            ));
+            ui.label(rich_reg(
+                "48–60 recomendado si usas navegación de 3 botones",
+                pal.fs(11.0),
+                pal.text_muted,
             ));
             if ui
                 .add(egui::Slider::new(
                     &mut self.data.ajustes.margen_inferior,
-                    0.0..=60.0,
+                    0.0..=80.0,
                 ))
                 .changed()
             {
@@ -2363,13 +2689,13 @@ impl FitnessGlassApp {
         let mut do_reset = false;
         let conf_reset = self.confirmar_reset_todo;
 
-        glass_card(ui, pal, 22.0, egui::vec2(16.0, 14.0), |ui| {
+        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
             ui.horizontal(|ui| {
                 let (lr, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
-                dibujar_logo(ui.painter(), logo_tex.as_ref(), lr.center(), 46.0, pal, time, anim_fx);
+                dibujar_logo(ui.painter(), logo_tex.as_ref(), lr.center(), 46.0, pal);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(rich_bold("Fitness Glass v3.0.0", pal.fs(16.0), pal.text_primary));
+                    ui.label(rich_bold("Fitness Glass v3.1.0", pal.fs(16.0), pal.text_primary));
                     ui.label(rich_med(estado_txt, pal.fs(11.0), pal.success));
                     ui.label(rich_reg(
                         "Roboto · Guardado atómico con respaldo (.bak)",
@@ -2381,6 +2707,7 @@ impl FitnessGlassApp {
             ui.add_space(10.0);
             let hw = (ui.available_width() - 8.0) * 0.5;
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if boton_cristal(ui, pal, "Guardar ahora", 38.0, hw, true).clicked() {
                     do_save = true;
                 }
@@ -2402,6 +2729,7 @@ impl FitnessGlassApp {
         if do_reset {
             if self.confirmar_reset_todo {
                 self.data = data::datos_iniciales();
+                self.avatar_tex.clear();
                 self.confirmar_reset_todo = false;
                 self.ultimo_estilo_key = None;
                 self.guardar_ahora();
@@ -2444,45 +2772,26 @@ impl FitnessGlassApp {
             ui.add_space(pad_x);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 64.0), Sense::hover());
             let painter = ui.painter();
-            let r = Rounding::same(24.0);
+            let r = Rounding::same(22.0);
 
             painter.rect_filled(
-                rect.translate(egui::vec2(0.0, 7.0)).expand(2.0),
-                Rounding::same(26.0),
+                rect.translate(egui::vec2(0.0, 2.5)),
+                r,
                 pal.glass_shadow_soft,
             );
-            painter.rect_filled(
-                rect.translate(egui::vec2(0.0, 3.5)),
-                r,
-                pal.glass_shadow_deep,
-            );
             painter.rect_filled(rect, r, pal.dock_fill);
-            painter.rect_stroke(rect, r, Stroke::new(1.0, pal.glass_rim_top));
-            painter.line_segment(
-                [
-                    egui::pos2(rect.left() + 26.0, rect.top() + 0.9),
-                    egui::pos2(rect.right() - 26.0, rect.top() + 0.9),
-                ],
-                Stroke::new(1.3, pal.glass_highlight),
-            );
+            painter.rect_stroke(rect, r, Stroke::new(1.0, pal.glass_rim_side));
 
             let tab_w = bar_w / items.len() as f32;
             let pill_rect = egui::Rect::from_min_size(
                 egui::pos2(rect.left() + anim_idx * tab_w + 5.0, rect.top() + 5.0),
                 egui::vec2(tab_w - 10.0, 54.0),
             );
-            painter.rect_filled(pill_rect, Rounding::same(18.0), pal.accent_glow);
+            painter.rect_filled(pill_rect, Rounding::same(16.0), pal.accent_glow);
             painter.rect_stroke(
                 pill_rect,
-                Rounding::same(18.0),
+                Rounding::same(16.0),
                 Stroke::new(1.0, pal.accent_line),
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(pill_rect.left() + 12.0, pill_rect.top() + 1.0),
-                    egui::pos2(pill_rect.right() - 12.0, pill_rect.top() + 1.0),
-                ],
-                Stroke::new(1.1, pal.glass_highlight),
             );
 
             for (i, (pant, lbl, ic)) in items.iter().enumerate() {
@@ -2529,7 +2838,7 @@ impl FitnessGlassApp {
         if let Some(d) = destino {
             self.ir_a(d);
         }
-        ui.add_space(self.data.ajustes.margen_inferior + 6.0);
+        ui.add_space(self.data.ajustes.margen_inferior + 8.0);
     }
 
     fn dibujar_toast_flotante(&self, ctx: &egui::Context, pal: &Palette) {
@@ -2569,15 +2878,15 @@ impl FitnessGlassApp {
         let r = Rounding::same(pill_h * 0.5);
 
         painter.rect_filled(
-            pill.translate(egui::vec2(0.0, 4.0)),
+            pill.translate(egui::vec2(0.0, 3.0)),
             r,
-            Color32::from_rgba_unmultiplied(0, 0, 0, (62.0 * fade) as u8),
+            Color32::from_rgba_unmultiplied(0, 0, 0, (48.0 * fade) as u8),
         );
         let bg = pal.dock_fill;
         painter.rect_filled(
             pill,
             r,
-            Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), (238.0 * fade) as u8),
+            Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), (244.0 * fade) as u8),
         );
         painter.rect_stroke(
             pill,
@@ -2588,7 +2897,7 @@ impl FitnessGlassApp {
                     pal.accent.r(),
                     pal.accent.g(),
                     pal.accent.b(),
-                    (165.0 * fade) as u8,
+                    (175.0 * fade) as u8,
                 ),
             ),
         );
@@ -2603,6 +2912,9 @@ impl FitnessGlassApp {
 impl eframe::App for FitnessGlassApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.actualizar_reloj();
+        self.sincronizar_avatares(ctx);
+        self.cargar_siguiente_miniatura(ctx);
+
         if self.sucio {
             self.guardar_ahora();
         }
@@ -2644,14 +2956,7 @@ impl eframe::App for FitnessGlassApp {
         let full_rect = ctx.screen_rect();
         let time = ctx.input(|i| i.time);
         let bg_painter = ctx.layer_painter(egui::LayerId::background());
-        dibujar_fondo_liquid(
-            &bg_painter,
-            full_rect,
-            time,
-            &pal,
-            self.data.ajustes.modo_fondo,
-            anim_fx,
-        );
+        dibujar_fondo_solido(&bg_painter, full_rect, time, &pal, anim_fx);
 
         if self.pantalla != Pantalla::Bienvenida {
             egui::TopBottomPanel::bottom("nav_glass")
@@ -2666,7 +2971,7 @@ impl eframe::App for FitnessGlassApp {
             .frame(egui::Frame::none())
             .show(ctx, |ui| {
                 ui.add_space(self.data.ajustes.margen_superior);
-                ui.add_space((1.0 - trans_ease) * 12.0);
+                ui.add_space((1.0 - trans_ease) * 10.0);
 
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -2692,14 +2997,14 @@ impl eframe::App for FitnessGlassApp {
                 egui::Order::Foreground,
                 egui::Id::new("screen_fade_veil"),
             ));
-            let alpha = ((1.0 - trans_ease) * if pal.es_claro { 64.0 } else { 88.0 }) as u8;
+            let alpha = ((1.0 - trans_ease) * if pal.es_claro { 54.0 } else { 72.0 }) as u8;
             fg_painter.rect_filled(
                 full_rect,
                 Rounding::same(0.0),
                 Color32::from_rgba_unmultiplied(
-                    pal.bg_bottom.r(),
-                    pal.bg_bottom.g(),
-                    pal.bg_bottom.b(),
+                    pal.bg_solid.r(),
+                    pal.bg_solid.g(),
+                    pal.bg_solid.b(),
                     alpha,
                 ),
             );
