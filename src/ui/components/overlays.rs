@@ -210,11 +210,15 @@ impl FitnessApp {
         let p_idx = self.data.perfil_activo_idx();
         let perfil_id = self.data.perfiles[p_idx].id;
         let perfil_color = self.data.perfiles[p_idx].avatar_color_idx;
-        let nombre_snap = self.data.perfiles[p_idx].nombre.clone();
+        let avatar_label = if self.onboarding_nombre.trim().is_empty() {
+            "T"
+        } else {
+            self.onboarding_nombre.trim()
+        }
+        .to_owned();
         let tex_avatar = self.obtener_textura_avatar(ctx, perfil_id);
 
         let mut pedir_galeria = false;
-        let mut nombre_cambio = false;
         let mut finalizar = false;
 
         egui::Area::new(egui::Id::new("onboarding_inicial"))
@@ -234,9 +238,15 @@ impl FitnessApp {
                     ),
                 );
 
+                // Anclado en la parte superior para que el teclado de Android no tape el campo
                 let cw = (screen.width() - 36.0).clamp(260.0, 360.0);
-                let ch = 356.0;
-                let crect = Rect::from_center_size(screen.center(), egui::vec2(cw, ch));
+                let ch = 324.0;
+                let top_y = (self.data.ajustes.margen_superior + 16.0)
+                    .min((screen.height() - ch - 20.0).max(12.0));
+                let crect = Rect::from_min_size(
+                    egui::pos2(screen.center().x - cw * 0.5, top_y),
+                    egui::vec2(cw, ch),
+                );
                 ui.painter()
                     .rect_filled(crect, Rounding::same(24.0), pal.glass_fill_elevated);
                 ui.painter().rect_stroke(
@@ -245,7 +255,7 @@ impl FitnessApp {
                     Stroke::new(1.0, pal.glass_rim_top),
                 );
 
-                ui.allocate_ui_at_rect(crect.shrink(20.0), |ui| {
+                ui.allocate_ui_at_rect(crect.shrink(18.0), |ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(theme::rich_bold(
                             "Configura tu perfil",
@@ -254,29 +264,29 @@ impl FitnessApp {
                         ));
                         ui.add_space(4.0);
                         ui.label(theme::rich_reg(
-                            "Elige tu foto y escribe cómo quieres que te llamemos.",
+                            "El nombre es obligatorio · la foto es opcional",
                             pal.fs(12.0),
                             pal.text_secondary,
                         ));
-                        ui.add_space(16.0);
+                        ui.add_space(12.0);
 
                         let (av_rect, av_resp) =
-                            ui.allocate_exact_size(egui::vec2(88.0, 88.0), Sense::click());
+                            ui.allocate_exact_size(egui::vec2(78.0, 78.0), Sense::click());
                         theme::dibujar_avatar_perfil(
                             ui.painter(),
                             av_rect.center(),
-                            41.0,
+                            36.0,
                             perfil_color,
-                            &nombre_snap,
+                            &avatar_label,
                             tex_avatar.as_ref(),
                             pal.es_claro,
                         );
-                        let cam_c = egui::pos2(av_rect.right() - 10.0, av_rect.bottom() - 10.0);
-                        ui.painter().circle_filled(cam_c, 13.0, pal.accent);
+                        let cam_c = egui::pos2(av_rect.right() - 8.0, av_rect.bottom() - 8.0);
+                        ui.painter().circle_filled(cam_c, 12.0, pal.accent);
                         theme::dibujar_icono(
                             ui.painter(),
                             cam_c,
-                            14.0,
+                            13.0,
                             theme::Icono::Imagen,
                             pal.on_accent,
                         );
@@ -285,28 +295,22 @@ impl FitnessApp {
                         }
 
                         ui.add_space(8.0);
-                        if theme::boton_pill(ui, pal, "Elegir foto de galería", 32.0, 174.0, false)
+                        if theme::boton_pill(ui, pal, "Elegir foto (opcional)", 30.0, 174.0, false)
                             .clicked()
                         {
                             pedir_galeria = true;
                         }
 
-                        ui.add_space(16.0);
+                        ui.add_space(14.0);
                         let tw = ui.available_width();
-                        let p_mut = &mut self.data.perfiles[p_idx];
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut p_mut.nombre)
-                                    .desired_width(tw)
-                                    .font(theme::font_reg(pal.fs(15.0)))
-                                    .hint_text("Tú nombre"),
-                            )
-                            .changed()
-                        {
-                            nombre_cambio = true;
-                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.onboarding_nombre)
+                                .desired_width(tw)
+                                .font(theme::font_reg(pal.fs(15.0)))
+                                .hint_text("Tú nombre"),
+                        );
 
-                        ui.add_space(18.0);
+                        ui.add_space(14.0);
                         if theme::boton_cristal(ui, pal, "Guardar y comenzar", 44.0, tw, true)
                             .clicked()
                         {
@@ -316,20 +320,20 @@ impl FitnessApp {
                 });
             });
 
-        if nombre_cambio {
-            self.marcar_cambios(false);
-        }
         if pedir_galeria {
             self.abrir_galeria_perfil(perfil_id);
         }
         if finalizar {
-            let p_idx = self.data.perfil_activo_idx();
-            let vacio = self.data.perfiles[p_idx].nombre.trim().is_empty();
-            if vacio {
-                self.data.perfiles[p_idx].nombre = "Atleta".into();
+            let nombre_limpio = self.onboarding_nombre.trim().to_owned();
+            if nombre_limpio.is_empty() {
+                self.mostrar_toast("Escribe tu nombre para continuar.", true);
+            } else {
+                let p_idx = self.data.perfil_activo_idx();
+                self.data.perfiles[p_idx].nombre = nombre_limpio;
+                self.onboarding_nombre.clear();
+                self.onboarding_activo = false;
+                self.marcar_cambios(true);
             }
-            self.onboarding_activo = false;
-            self.marcar_cambios(true);
         }
     }
 }
