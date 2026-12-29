@@ -1,7 +1,7 @@
 use crate::models::{AjustesApp, ModoFondo, TemaAcento};
 use eframe::egui::{
-    self, Color32, ColorImage, FontData, FontDefinitions, FontFamily, FontId, Id, Margin, Mesh,
-    Pos2, Rect, Rounding, Sense, Shape, Stroke, TextStyle, TextureHandle, TextureOptions, Vec2,
+    self, Color32, ColorImage, FontData, FontDefinitions, FontFamily, FontId, Margin, Mesh, Pos2,
+    Rect, Rounding, Sense, Shape, Stroke, TextStyle, TextureHandle, TextureOptions, Vec2,
 };
 use std::f32::consts::{PI, TAU};
 use std::path::Path;
@@ -26,37 +26,6 @@ fn lerp_col(a: Color32, b: Color32, t: f32) -> Color32 {
         lerp_u8(a.g(), b.g(), t),
         lerp_u8(a.b(), b.b(), t),
     )
-}
-
-#[inline]
-fn lerp_col_a(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    Color32::from_rgba_unmultiplied(
-        lerp_u8(a.r(), b.r(), t),
-        lerp_u8(a.g(), b.g(), t),
-        lerp_u8(a.b(), b.b(), t),
-        lerp_u8(a.a(), b.a(), t),
-    )
-}
-
-#[inline]
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-#[inline]
-pub fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-#[inline]
-pub fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let c1 = 1.70158_f32;
-    let c3 = c1 + 1.0;
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
 #[inline]
@@ -281,7 +250,7 @@ pub fn dibujar_mascara_circular_recorte(
     clipped.add(Shape::mesh(mesh));
 
     if mostrar_guias {
-        let gcol = Color32::from_rgba_unmultiplied(255, 255, 255, 76);
+        let gcol = Color32::from_rgba_unmultiplied(255, 255, 255, 72);
         let d = circle_r * 0.62;
         clipped.line_segment(
             [
@@ -435,7 +404,7 @@ pub fn accent_swatch(tema: TemaAcento, claro: bool) -> Color32 {
 
 pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
     match modo {
-        ModoFondo::GlassOscuro => (
+        ModoFondo::RustifyOscuro => (
             Color32::from_rgb(30, 32, 37),
             Color32::from_rgb(44, 47, 55),
             Color32::from_rgb(66, 70, 80),
@@ -722,1297 +691,894 @@ impl Palette {
     }
 }
 
-pub fn aplicar_visuales(ctx: &egui::Context, p: &Palette) {
+pub fn aplicar_estilo_global(ctx: &egui::Context, pal: &Palette) {
     let mut style = (*ctx.style()).clone();
+    style.spacing.scroll.floating = true;
+    style.spacing.scroll.bar_width = 3.0;
+    style.spacing.scroll.bar_inner_margin = 2.0;
+    style.spacing.slider_rail_height = 4.0;
 
-    style.text_styles.insert(TextStyle::Small, font_reg(p.fs(11.5)));
-    style.text_styles.insert(TextStyle::Body, font_reg(p.fs(14.0)));
-    style.text_styles.insert(TextStyle::Button, font_bold(p.fs(14.0)));
-    style.text_styles.insert(TextStyle::Monospace, font_reg(p.fs(13.0)));
-    style.text_styles.insert(TextStyle::Heading, font_bold(p.fs(20.0)));
+    style
+        .text_styles
+        .insert(TextStyle::Body, font_reg(pal.fs(14.0)));
+    style
+        .text_styles
+        .insert(TextStyle::Button, font_reg(pal.fs(12.0)));
+    style
+        .text_styles
+        .insert(TextStyle::Small, font_reg(pal.fs(11.0)));
+    style
+        .text_styles
+        .insert(TextStyle::Heading, font_bold(pal.fs(24.0)));
 
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 8.0);
-    style.spacing.interact_size = egui::vec2(36.0, 36.0);
-    style.spacing.scroll = egui::style::ScrollStyle::floating();
-    style.spacing.scroll.bar_width = 4.0;
-    style.spacing.scroll.floating_width = 4.0;
-    style.spacing.scroll.handle_min_length = 26.0;
-
-    let mut vis = if p.es_claro {
+    let mut visuals = if pal.es_claro {
         egui::Visuals::light()
     } else {
         egui::Visuals::dark()
     };
+    visuals.panel_fill = Color32::TRANSPARENT;
+    visuals.window_fill = pal.glass_fill_elevated;
+    visuals.override_text_color = Some(pal.text_primary);
+    visuals.selection.bg_fill = pal.accent_glow;
+    visuals.selection.stroke = Stroke::new(1.0, pal.accent);
 
-    vis.panel_fill = Color32::TRANSPARENT;
-    vis.window_fill = p.glass_fill_elevated;
-    vis.extreme_bg_color = p.input_fill;
-    vis.faint_bg_color = p.glass_surface_subtle;
-    vis.override_text_color = Some(p.text_primary);
-    vis.window_rounding = Rounding::same(22.0);
-    vis.menu_rounding = Rounding::same(14.0);
-    vis.window_stroke = Stroke::new(1.0, p.glass_rim_top);
-    vis.window_shadow = egui::epaint::Shadow::NONE;
-    vis.popup_shadow = egui::epaint::Shadow::NONE;
+    visuals.widgets.noninteractive.bg_fill = pal.glass_fill;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.glass_rim_side);
 
-    vis.selection.bg_fill = Color32::from_rgba_unmultiplied(
-        p.accent.r(),
-        p.accent.g(),
-        p.accent.b(),
-        if p.es_claro { 64 } else { 88 },
-    );
-    vis.selection.stroke = Stroke::new(1.0, p.accent);
+    visuals.widgets.inactive.bg_fill = pal.input_fill;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.glass_rim_side);
+    visuals.widgets.inactive.rounding = Rounding::same(99.0);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text_primary);
 
-    vis.widgets.noninteractive.bg_fill = p.glass_fill;
-    vis.widgets.noninteractive.weak_bg_fill = p.glass_surface_subtle;
-    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.glass_rim_side);
-    vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_primary);
-    vis.widgets.noninteractive.rounding = Rounding::same(16.0);
+    visuals.widgets.hovered.bg_fill = pal.glass_fill_elevated;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.accent_line);
+    visuals.widgets.hovered.rounding = Rounding::same(99.0);
 
-    vis.widgets.inactive.bg_fill = p.pill_idle_bg;
-    vis.widgets.inactive.weak_bg_fill = p.pill_idle_bg;
-    vis.widgets.inactive.bg_stroke = Stroke::new(1.0, p.glass_rim_side);
-    vis.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text_primary);
-    vis.widgets.inactive.rounding = Rounding::same(14.0);
+    visuals.widgets.active.bg_fill = pal.accent_glow;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.2, pal.accent);
+    visuals.widgets.active.rounding = Rounding::same(99.0);
 
-    vis.widgets.hovered.bg_fill = lerp_col(p.pill_idle_bg, p.accent, 0.14);
-    vis.widgets.hovered.weak_bg_fill = lerp_col(p.pill_idle_bg, p.accent, 0.12);
-    vis.widgets.hovered.bg_stroke = Stroke::new(1.0, p.accent_line);
-    vis.widgets.hovered.fg_stroke = Stroke::new(1.2, p.text_primary);
-    vis.widgets.hovered.rounding = Rounding::same(14.0);
+    visuals.extreme_bg_color = pal.input_fill;
 
-    vis.widgets.active.bg_fill = lerp_col(p.pill_idle_bg, p.accent, 0.24);
-    vis.widgets.active.weak_bg_fill = lerp_col(p.pill_idle_bg, p.accent, 0.22);
-    vis.widgets.active.bg_stroke = Stroke::new(1.2, p.accent);
-    vis.widgets.active.fg_stroke = Stroke::new(1.5, p.text_primary);
-    vis.widgets.active.rounding = Rounding::same(14.0);
-
-    style.visuals = vis;
+    style.visuals = visuals;
     ctx.set_style(style);
 }
 
-pub fn dibujar_fondo(painter: &egui::Painter, rect: Rect, p: &Palette, animar: bool, t: f64) {
-    painter.rect_filled(rect, Rounding::ZERO, p.bg_solid);
-
-    let (dx1, dy1, dx2, dy2) = if animar {
-        let tf = t as f32;
-        (
-            (tf * 0.42).sin() * 24.0,
-            (tf * 0.31).cos() * 18.0,
-            (tf * 0.35 + 1.4).cos() * 20.0,
-            (tf * 0.29 + 0.7).sin() * 22.0,
-        )
-    } else {
-        (0.0, 0.0, 0.0, 0.0)
-    };
-
-    let alpha_main = if p.es_claro { 14 } else { 18 };
-    let alpha_sec = if p.es_claro { 9 } else { 11 };
-
-    let c1 = egui::pos2(rect.left() + rect.width() * 0.22 + dx1, rect.top() + 110.0 + dy1);
-    let r1 = rect.width().max(320.0) * 0.78;
-    painter.circle_filled(
-        c1,
-        r1,
-        Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), alpha_sec),
-    );
-    painter.circle_filled(
-        c1,
-        r1 * 0.56,
-        Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), alpha_main),
-    );
-
-    let cool = if p.es_claro {
-        lerp_col(p.accent, Color32::from_rgb(130, 155, 200), 0.60)
-    } else {
-        lerp_col(p.accent, Color32::from_rgb(80, 108, 162), 0.65)
-    };
-    let c2 = egui::pos2(
-        rect.right() - rect.width() * 0.14 + dx2,
-        rect.bottom() - rect.height() * 0.22 + dy2,
-    );
-    let r2 = rect.width().max(300.0) * 0.68;
-    painter.circle_filled(
-        c2,
-        r2,
-        Color32::from_rgba_unmultiplied(cool.r(), cool.g(), cool.b(), alpha_sec),
-    );
-    painter.circle_filled(
-        c2,
-        r2 * 0.50,
-        Color32::from_rgba_unmultiplied(cool.r(), cool.g(), cool.b(), alpha_main),
-    );
-
-    if animar {
-        painter.ctx().request_repaint();
-    }
-}
-
-#[allow(dead_code)]
-pub fn pintar_sombra_tarjeta(painter: &egui::Painter, rect: Rect, radius: f32, p: &Palette) {
-    painter.rect_filled(
-        rect.translate(egui::vec2(0.0, 5.0)),
-        Rounding::same(radius + 1.0),
-        p.glass_shadow_soft,
-    );
-    painter.rect_filled(
-        rect.translate(egui::vec2(0.0, 2.0)),
-        Rounding::same(radius),
-        p.glass_shadow,
-    );
-}
-
-pub fn glass_card(p: &Palette, radius: f32) -> egui::Frame {
-    egui::Frame::none()
-        .fill(p.glass_fill)
-        .stroke(Stroke::new(1.0, p.glass_rim_side))
-        .rounding(Rounding::same(radius))
-        .inner_margin(Margin::symmetric(14.0, 12.0))
-}
-
-pub fn glass_card_hero(p: &Palette, radius: f32) -> egui::Frame {
-    egui::Frame::none()
-        .fill(p.glass_fill_hero)
-        .stroke(Stroke::new(1.1, p.accent_line))
-        .rounding(Rounding::same(radius))
-        .inner_margin(Margin::symmetric(16.0, 14.0))
-}
-
-#[allow(dead_code)]
-pub fn glass_card_elevated(p: &Palette, radius: f32) -> egui::Frame {
-    egui::Frame::none()
-        .fill(p.glass_fill_elevated)
-        .stroke(Stroke::new(1.0, p.glass_rim_top))
-        .rounding(Rounding::same(radius))
-        .inner_margin(Margin::symmetric(15.0, 13.0))
-}
-
-pub fn glass_card_subtle(p: &Palette, radius: f32) -> egui::Frame {
-    egui::Frame::none()
-        .fill(p.glass_surface_subtle)
-        .stroke(Stroke::new(1.0, p.glass_rim_bottom))
-        .rounding(Rounding::same(radius))
-        .inner_margin(Margin::symmetric(12.0, 10.0))
-}
-
-pub fn divisor_suave(ui: &mut egui::Ui, p: &Palette) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 8.0), Sense::hover());
-    let y = rect.center().y;
-    let col = Color32::from_rgba_unmultiplied(
-        p.glass_rim_side.r(),
-        p.glass_rim_side.g(),
-        p.glass_rim_side.b(),
-        if p.es_claro { 170 } else { 115 },
-    );
-    ui.painter().line_segment(
-        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-        Stroke::new(1.0, col),
-    );
-}
-
-pub fn titulo_seccion(ui: &mut egui::Ui, p: &Palette, titulo: &str, subtitulo: Option<&str>) {
-    ui.label(rich_bold(titulo, p.fs(16.5), p.text_primary));
-    if let Some(sub) = subtitulo {
-        ui.add_space(1.0);
-        ui.label(rich_reg(sub, p.fs(12.2), p.text_secondary));
-    }
-    ui.add_space(4.0);
-}
-
-pub fn badge_pill(ui: &mut egui::Ui, p: &Palette, texto: &str, fg: Color32, bg: Color32) {
-    let font = font_bold(p.fs(11.0));
-    let galley = ui.painter().layout_no_wrap(texto.to_owned(), font.clone(), fg);
-    let size = egui::vec2(galley.size().x + 16.0, galley.size().y + 7.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter()
-        .rect_filled(rect, Rounding::same(rect.height() * 0.5), bg);
-    ui.painter().text(
-        snap_pos(ui.painter(), rect.center()),
-        egui::Align2::CENTER_CENTER,
-        texto,
-        font,
-        fg,
-    );
-}
-
-fn dibujar_boton_capsula(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    resp: &egui::Response,
-    texto: &str,
-    bg_base: Color32,
-    fg: Color32,
-    border_col: Color32,
-    alto_font: f32,
-    animar: bool,
-) {
-    let press_t = if animar {
-        ease_out_cubic(ui.ctx().animate_bool_with_time(
-            resp.id.with("press"),
-            resp.is_pointer_button_down_on(),
-            0.12,
-        ))
-    } else if resp.is_pointer_button_down_on() {
-        1.0
-    } else {
-        0.0
-    };
-
-    let draw_rect = rect.shrink(press_t * 1.4);
-    let bg = lerp_col_a(bg_base, lerp_col(bg_base, Color32::WHITE, 0.14), press_t * 0.55);
-    let r = draw_rect.height() * 0.5;
-    ui.painter().rect_filled(draw_rect, Rounding::same(r), bg);
-    if border_col.a() > 0 {
-        ui.painter()
-            .rect_stroke(draw_rect, Rounding::same(r), Stroke::new(1.0, border_col));
-    }
-    ui.painter().text(
-        snap_pos(ui.painter(), draw_rect.center()),
-        egui::Align2::CENTER_CENTER,
-        texto,
-        font_bold(alto_font),
-        fg,
-    );
-}
-
-pub fn btn_acento(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    alto: f32,
-    ancho: f32,
-    animar: bool,
-) -> egui::Response {
-    let w = if ancho <= 0.0 {
-        ui.available_width().max(80.0)
-    } else {
-        ancho
-    };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    dibujar_boton_capsula(
-        ui,
-        rect,
-        &resp,
-        texto,
-        p.accent,
-        p.on_accent,
-        Color32::TRANSPARENT,
-        p.fs(14.0),
-        animar,
-    );
-    resp
-}
-
-pub fn btn_suave(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    alto: f32,
-    ancho: f32,
-    animar: bool,
-) -> egui::Response {
-    let w = if ancho <= 0.0 {
-        ui.available_width().max(80.0)
-    } else {
-        ancho
-    };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    dibujar_boton_capsula(
-        ui,
-        rect,
-        &resp,
-        texto,
-        p.pill_idle_bg,
-        p.text_primary,
-        p.glass_rim_side,
-        p.fs(13.5),
-        animar,
-    );
-    resp
-}
-
-pub fn btn_peligro(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    alto: f32,
-    ancho: f32,
-    animar: bool,
-) -> egui::Response {
-    let w = if ancho <= 0.0 {
-        ui.available_width().max(80.0)
-    } else {
-        ancho
-    };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    let bg = Color32::from_rgba_unmultiplied(
-        p.danger.r(),
-        p.danger.g(),
-        p.danger.b(),
-        if p.es_claro { 225 } else { 215 },
-    );
-    let fg = Color32::from_rgb(252, 248, 248);
-    dibujar_boton_capsula(
-        ui,
-        rect,
-        &resp,
-        texto,
-        bg,
-        fg,
-        Color32::TRANSPARENT,
-        p.fs(13.8),
-        animar,
-    );
-    resp
-}
-
-pub fn btn_pill_activo(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    activo: bool,
-    alto: f32,
-    ancho: f32,
-    animar: bool,
-) -> egui::Response {
-    let w = if ancho <= 0.0 {
-        let g = ui
-            .painter()
-            .layout_no_wrap(texto.to_owned(), font_bold(p.fs(13.0)), p.text_primary);
-        (g.size().x + 26.0).max(58.0)
-    } else {
-        ancho
-    };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    let act_t = if animar {
-        ease_in_out(ui.ctx().animate_bool_with_time(resp.id.with("act"), activo, 0.20))
-    } else if activo {
-        1.0
-    } else {
-        0.0
-    };
-    let bg = lerp_col(p.pill_idle_bg, p.pill_active_bg, act_t);
-    let fg = lerp_col(p.text_secondary, p.pill_active_fg, act_t);
-    let border = lerp_col_a(p.glass_rim_side, Color32::TRANSPARENT, act_t);
-    dibujar_boton_capsula(ui, rect, &resp, texto, bg, fg, border, p.fs(13.0), animar);
-    resp
-}
-
-#[allow(dead_code)]
-pub fn btn_fantasma(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    color: Color32,
-    alto: f32,
-) -> egui::Response {
-    let font = font_bold(p.fs(13.2));
-    let galley = ui
-        .painter()
-        .layout_no_wrap(texto.to_owned(), font.clone(), color);
-    let w = galley.size().x + 18.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(
-            rect,
-            Rounding::same(alto * 0.5),
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 28),
-        );
-    }
-    ui.painter().text(
-        snap_pos(ui.painter(), rect.center()),
-        egui::Align2::CENTER_CENTER,
-        texto,
-        font,
-        color,
-    );
-    resp
-}
-
-pub fn chip_compacto(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    texto: &str,
-    activo: bool,
-    animar: bool,
-) -> egui::Response {
-    btn_pill_activo(ui, p, texto, activo, 32.0, 0.0, animar)
-}
-
-pub fn toggle_glass(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    id_salt: impl std::hash::Hash,
-    valor: &mut bool,
-    animar: bool,
-) -> bool {
-    let id = ui.make_persistent_id(id_salt);
-    let size = egui::vec2(48.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let mut changed = false;
-    if resp.clicked() {
-        *valor = !*valor;
-        changed = true;
-    }
-
-    let t = if animar {
-        ease_in_out(ui.ctx().animate_bool_with_time(id.with("sw"), *valor, 0.20))
-    } else if *valor {
-        1.0
-    } else {
-        0.0
-    };
-
-    let track_col = lerp_col(p.track_idle, p.accent, t);
-    let rim_col = lerp_col_a(p.glass_rim_side, p.accent_soft, t * 0.7);
-    let r = rect.height() * 0.5;
-    ui.painter()
-        .rect_filled(rect, Rounding::same(r), track_col);
-    ui.painter()
-        .rect_stroke(rect, Rounding::same(r), Stroke::new(1.0, rim_col));
-
-    let knob_r = r - 3.6;
-    let kx = rect.left() + r + t * (rect.width() - rect.height());
-    let kc = egui::pos2(kx, rect.center().y);
-    ui.painter().circle_filled(
-        kc + egui::vec2(0.0, 1.2),
-        knob_r,
-        Color32::from_rgba_unmultiplied(0, 0, 0, 58),
-    );
-    ui.painter()
-        .circle_filled(kc, knob_r, Color32::from_rgb(249, 250, 252));
-    changed
-}
-
-fn btn_paso_slider(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    icono: Icono,
-    habilitado: bool,
-    animar: bool,
-) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
-    let press_t = if animar && habilitado {
-        ease_out_cubic(ui.ctx().animate_bool_with_time(
-            resp.id.with("step_p"),
-            resp.is_pointer_button_down_on(),
-            0.10,
-        ))
-    } else {
-        0.0
-    };
-    let dr = rect.shrink(press_t * 1.4);
-    let bg = if !habilitado {
-        p.glass_surface_subtle
-    } else {
-        lerp_col(p.pill_idle_bg, p.accent, press_t * 0.35)
-    };
-    let fg = if habilitado {
-        p.text_primary
-    } else {
-        p.text_muted
-    };
-    ui.painter()
-        .rect_filled(dr, Rounding::same(dr.height() * 0.5), bg);
-    ui.painter()
-        .rect_stroke(dr, Rounding::same(dr.height() * 0.5), Stroke::new(1.0, p.glass_rim_side));
-    dibujar_icono(ui.painter(), icono, dr.center(), 13.0, fg, 2.0);
-    resp
-}
-
-// Slider táctil seguro: la pista NO reacciona a toques ni scrolls accidentales.
-// Solo se mueve pulsando - / + o arrastrando horizontalmente desde la perilla.
-pub fn slider_seguro_u32(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    id_salt: impl std::hash::Hash,
-    valor: &mut u32,
-    min: u32,
-    max: u32,
-    step: u32,
-    sufijo: &str,
-    animar: bool,
-) -> bool {
-    let base_id = ui.make_persistent_id(id_salt);
-    let st = step.max(1);
-    let total_w = ui.available_width().max(150.0);
-    let row_h = 36.0;
-    let val_w = if sufijo.is_empty() { 42.0 } else { 58.0 };
-    let btn_w = 32.0;
-    let gap = 7.0;
-    let track_box_w = (total_w - btn_w * 2.0 - val_w - gap * 3.0).max(60.0);
-
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-
-        let puede_bajar = *valor > min;
-        if btn_paso_slider(ui, p, Icono::Menos, puede_bajar, animar).clicked() && puede_bajar {
-            *valor = valor.saturating_sub(st).max(min);
-            changed = true;
-        }
-
-        let (track_area, _) =
-            ui.allocate_exact_size(egui::vec2(track_box_w, row_h), Sense::hover());
-        let pad_x = 11.0;
-        let track_left = track_area.left() + pad_x;
-        let track_right = (track_area.right() - pad_x).max(track_left + 12.0);
-        let track_w = track_right - track_left;
-        let cy = track_area.center().y;
-
-        let span = max.saturating_sub(min) as f32;
-        let target_frac = if span <= 0.0 {
-            1.0
-        } else {
-            ((*valor).clamp(min, max) - min) as f32 / span
-        };
-
-        let lock_id = base_id.with("lock");
-        let origin_id = base_id.with("origin");
-        let knob_id = base_id.with("knob");
-        let prev_lock = ui.ctx().data(|d| d.get_temp::<u8>(lock_id)).unwrap_or(0);
-
-        let disp_frac = if animar && prev_lock != 1 {
-            ui.ctx()
-                .animate_value_with_time(base_id.with("frac"), target_frac, 0.14)
-        } else {
-            target_frac
-        };
-
-        let knob_x = track_left + disp_frac.clamp(0.0, 1.0) * track_w;
-        let knob_center = egui::pos2(knob_x, cy);
-        let knob_hit = Rect::from_center_size(knob_center, egui::vec2(38.0, 38.0));
-        let knob_resp = ui.interact(knob_hit, knob_id, Sense::drag());
-
-        let mut lock_state = prev_lock;
-        if knob_resp.drag_started() {
-            lock_state = 0;
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(lock_id, 0_u8);
-                if let Some(pos) = knob_resp.interact_pointer_pos() {
-                    d.insert_temp(origin_id, pos);
-                }
-            });
-        }
-
-        if knob_resp.dragged() {
-            if let (Some(origin), Some(curr)) = (
-                ui.ctx().data(|d| d.get_temp::<Pos2>(origin_id)),
-                knob_resp.interact_pointer_pos(),
-            ) {
-                let dx = curr.x - origin.x;
-                let dy = curr.y - origin.y;
-                if lock_state == 0 {
-                    if dx.abs() >= 7.0 && dx.abs() > dy.abs() * 1.25 {
-                        lock_state = 1;
-                    } else if dy.abs() >= 7.0 && dy.abs() >= dx.abs() {
-                        lock_state = 2;
-                    }
-                    ui.ctx().data_mut(|d| d.insert_temp(lock_id, lock_state));
-                }
-                if lock_state == 1 && span > 0.0 {
-                    let nf = ((curr.x - track_left) / track_w).clamp(0.0, 1.0);
-                    let raw = min as f32 + nf * span;
-                    let steps = ((raw - min as f32) / st as f32).round() as i64;
-                    let nuevo = (min as i64 + steps * st as i64).clamp(min as i64, max as i64) as u32;
-                    if nuevo != *valor {
-                        *valor = nuevo;
-                        changed = true;
-                    }
-                }
-            }
-        } else if lock_state != 0 {
-            lock_state = 0;
-            ui.ctx().data_mut(|d| d.insert_temp(lock_id, 0_u8));
-        }
-
-        let active_t = if animar {
-            ease_out_cubic(
-                ui.ctx()
-                    .animate_bool_with_time(base_id.with("act_g"), lock_state == 1, 0.12),
-            )
-        } else if lock_state == 1 {
-            1.0
-        } else {
-            0.0
-        };
-
-        let track_h = 5.0;
-        let bg_track = Rect::from_min_max(
-            egui::pos2(track_left, cy - track_h * 0.5),
-            egui::pos2(track_right, cy + track_h * 0.5),
-        );
-        ui.painter()
-            .rect_filled(bg_track, Rounding::same(track_h * 0.5), p.track_idle);
-
-        let cur_kx = track_left + disp_frac.clamp(0.0, 1.0) * track_w;
-        if cur_kx > track_left + 1.0 {
-            let fill_track = Rect::from_min_max(
-                egui::pos2(track_left, cy - track_h * 0.5),
-                egui::pos2(cur_kx, cy + track_h * 0.5),
-            );
-            ui.painter()
-                .rect_filled(fill_track, Rounding::same(track_h * 0.5), p.accent);
-        }
-
-        let draw_kc = egui::pos2(cur_kx, cy);
-        if active_t > 0.01 {
-            ui.painter().circle_filled(
-                draw_kc,
-                16.0 * (0.85 + 0.15 * active_t),
-                Color32::from_rgba_unmultiplied(
-                    p.accent.r(),
-                    p.accent.g(),
-                    p.accent.b(),
-                    (58.0 * active_t).round() as u8,
-                ),
-            );
-        }
-        let kr = 8.6 + active_t * 2.0;
-        ui.painter().circle_filled(
-            draw_kc + egui::vec2(0.0, 1.4),
-            kr,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 62),
-        );
-        ui.painter()
-            .circle_filled(draw_kc, kr, Color32::from_rgb(249, 250, 252));
-        ui.painter().circle_stroke(
-            draw_kc,
-            kr,
-            Stroke::new(1.2, lerp_col(p.glass_rim_side, p.accent, active_t)),
-        );
-
-        let puede_subir = *valor < max;
-        if btn_paso_slider(ui, p, Icono::Mas, puede_subir, animar).clicked() && puede_subir {
-            *valor = valor.saturating_add(st).min(max);
-            changed = true;
-        }
-
-        let txt = if sufijo.is_empty() {
-            format!("{}", *valor)
-        } else {
-            format!("{}{}", *valor, sufijo)
-        };
-        let (vrect, _) = ui.allocate_exact_size(egui::vec2(val_w, row_h), Sense::hover());
-        ui.painter().text(
-            snap_pos(ui.painter(), vrect.right_center()),
-            egui::Align2::RIGHT_CENTER,
-            txt,
-            font_bold(p.fs(13.2)),
-            p.text_primary,
-        );
-    });
-    changed
-}
-
-pub fn slider_seguro_f32(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    id_salt: impl std::hash::Hash,
-    valor: &mut f32,
-    min: f32,
-    max: f32,
-    step: f32,
-    texto_valor: &str,
-    animar: bool,
-) -> bool {
-    let base_id = ui.make_persistent_id(id_salt);
-    let st = if step > 0.0001 { step } else { 0.05 };
-    let total_w = ui.available_width().max(150.0);
-    let row_h = 36.0;
-    let val_w = if texto_valor.is_empty() { 0.0 } else { 54.0 };
-    let btn_w = 32.0;
-    let gap = 7.0;
-    let extra_gap = if val_w > 0.0 { gap } else { 0.0 };
-    let track_box_w = (total_w - btn_w * 2.0 - val_w - gap * 2.0 - extra_gap).max(60.0);
-
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-
-        let puede_bajar = *valor > min + 0.0005;
-        if btn_paso_slider(ui, p, Icono::Menos, puede_bajar, animar).clicked() && puede_bajar {
-            let n = (*valor - st).max(min);
-            if (n - *valor).abs() > 0.0001 {
-                *valor = n;
-                changed = true;
-            }
-        }
-
-        let (track_area, _) =
-            ui.allocate_exact_size(egui::vec2(track_box_w, row_h), Sense::hover());
-        let pad_x = 11.0;
-        let track_left = track_area.left() + pad_x;
-        let track_right = (track_area.right() - pad_x).max(track_left + 12.0);
-        let track_w = track_right - track_left;
-        let cy = track_area.center().y;
-
-        let span = (max - min).max(0.0);
-        let target_frac = if span <= 0.0001 {
-            1.0
-        } else {
-            ((*valor).clamp(min, max) - min) / span
-        };
-
-        let lock_id = base_id.with("lock");
-        let origin_id = base_id.with("origin");
-        let knob_id = base_id.with("knob");
-        let prev_lock = ui.ctx().data(|d| d.get_temp::<u8>(lock_id)).unwrap_or(0);
-
-        let disp_frac = if animar && prev_lock != 1 {
-            ui.ctx()
-                .animate_value_with_time(base_id.with("frac"), target_frac, 0.14)
-        } else {
-            target_frac
-        };
-
-        let knob_x = track_left + disp_frac.clamp(0.0, 1.0) * track_w;
-        let knob_center = egui::pos2(knob_x, cy);
-        let knob_hit = Rect::from_center_size(knob_center, egui::vec2(38.0, 38.0));
-        let knob_resp = ui.interact(knob_hit, knob_id, Sense::drag());
-
-        let mut lock_state = prev_lock;
-        if knob_resp.drag_started() {
-            lock_state = 0;
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(lock_id, 0_u8);
-                if let Some(pos) = knob_resp.interact_pointer_pos() {
-                    d.insert_temp(origin_id, pos);
-                }
-            });
-        }
-
-        if knob_resp.dragged() {
-            if let (Some(origin), Some(curr)) = (
-                ui.ctx().data(|d| d.get_temp::<Pos2>(origin_id)),
-                knob_resp.interact_pointer_pos(),
-            ) {
-                let dx = curr.x - origin.x;
-                let dy = curr.y - origin.y;
-                if lock_state == 0 {
-                    if dx.abs() >= 7.0 && dx.abs() > dy.abs() * 1.25 {
-                        lock_state = 1;
-                    } else if dy.abs() >= 7.0 && dy.abs() >= dx.abs() {
-                        lock_state = 2;
-                    }
-                    ui.ctx().data_mut(|d| d.insert_temp(lock_id, lock_state));
-                }
-                if lock_state == 1 && span > 0.0001 {
-                    let nf = ((curr.x - track_left) / track_w).clamp(0.0, 1.0);
-                    let raw = min + nf * span;
-                    let steps = ((raw - min) / st).round();
-                    let nuevo = (min + steps * st).clamp(min, max);
-                    if (nuevo - *valor).abs() > 0.0001 {
-                        *valor = nuevo;
-                        changed = true;
-                    }
-                }
-            }
-        } else if lock_state != 0 {
-            lock_state = 0;
-            ui.ctx().data_mut(|d| d.insert_temp(lock_id, 0_u8));
-        }
-
-        let active_t = if animar {
-            ease_out_cubic(
-                ui.ctx()
-                    .animate_bool_with_time(base_id.with("act_g"), lock_state == 1, 0.12),
-            )
-        } else if lock_state == 1 {
-            1.0
-        } else {
-            0.0
-        };
-
-        let track_h = 5.0;
-        let bg_track = Rect::from_min_max(
-            egui::pos2(track_left, cy - track_h * 0.5),
-            egui::pos2(track_right, cy + track_h * 0.5),
-        );
-        ui.painter()
-            .rect_filled(bg_track, Rounding::same(track_h * 0.5), p.track_idle);
-
-        let cur_kx = track_left + disp_frac.clamp(0.0, 1.0) * track_w;
-        if cur_kx > track_left + 1.0 {
-            let fill_track = Rect::from_min_max(
-                egui::pos2(track_left, cy - track_h * 0.5),
-                egui::pos2(cur_kx, cy + track_h * 0.5),
-            );
-            ui.painter()
-                .rect_filled(fill_track, Rounding::same(track_h * 0.5), p.accent);
-        }
-
-        let draw_kc = egui::pos2(cur_kx, cy);
-        if active_t > 0.01 {
-            ui.painter().circle_filled(
-                draw_kc,
-                16.0 * (0.85 + 0.15 * active_t),
-                Color32::from_rgba_unmultiplied(
-                    p.accent.r(),
-                    p.accent.g(),
-                    p.accent.b(),
-                    (58.0 * active_t).round() as u8,
-                ),
-            );
-        }
-        let kr = 8.6 + active_t * 2.0;
-        ui.painter().circle_filled(
-            draw_kc + egui::vec2(0.0, 1.4),
-            kr,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 62),
-        );
-        ui.painter()
-            .circle_filled(draw_kc, kr, Color32::from_rgb(249, 250, 252));
-        ui.painter().circle_stroke(
-            draw_kc,
-            kr,
-            Stroke::new(1.2, lerp_col(p.glass_rim_side, p.accent, active_t)),
-        );
-
-        let puede_subir = *valor < max - 0.0005;
-        if btn_paso_slider(ui, p, Icono::Mas, puede_subir, animar).clicked() && puede_subir {
-            let n = (*valor + st).min(max);
-            if (n - *valor).abs() > 0.0001 {
-                *valor = n;
-                changed = true;
-            }
-        }
-
-        if val_w > 0.0 {
-            let (vrect, _) = ui.allocate_exact_size(egui::vec2(val_w, row_h), Sense::hover());
-            ui.painter().text(
-                snap_pos(ui.painter(), vrect.right_center()),
-                egui::Align2::RIGHT_CENTER,
-                texto_valor,
-                font_bold(p.fs(13.0)),
-                p.text_primary,
-            );
-        }
-    });
-    changed
-}
-
-// Campo táctil que abre el teclado real de Android vía MainActivity.solicitarTexto()
-pub fn campo_texto_nativo(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    valor: &str,
-    placeholder: &str,
-    alto: f32,
-) -> egui::Response {
-    let w = ui.available_width().max(120.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::click());
-    let down = resp.is_pointer_button_down_on();
-    let bg = if down {
-        lerp_col(p.input_fill, p.accent, 0.08)
-    } else {
-        p.input_fill
-    };
-    let border = if down { p.accent } else { p.glass_rim_side };
-
-    ui.painter().rect_filled(rect, Rounding::same(14.0), bg);
-    ui.painter()
-        .rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.1, border));
-
-    let text_clip = Rect::from_min_max(
-        egui::pos2(rect.left() + 14.0, rect.top() + 2.0),
-        egui::pos2(rect.right() - 40.0, rect.bottom() - 2.0),
-    );
-    let vacio = valor.trim().is_empty();
-    let mostrado = if vacio { placeholder } else { valor.trim() };
-    let tcol = if vacio { p.text_muted } else { p.text_primary };
-
-    ui.painter().with_clip_rect(text_clip).text(
-        snap_pos(ui.painter(), egui::pos2(text_clip.left(), rect.center().y)),
-        egui::Align2::LEFT_CENTER,
-        mostrado,
-        font_reg(p.fs(14.5)),
-        tcol,
-    );
-
-    dibujar_icono(
-        ui.painter(),
-        Icono::Editar,
-        egui::pos2(rect.right() - 21.0, rect.center().y),
-        15.0,
-        p.accent,
-        1.7,
-    );
-    resp
-}
-
-pub fn barra_progreso(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    frac: f32,
-    alto: f32,
-    color_lleno: Color32,
-    id_salt: impl std::hash::Hash,
-    animar: bool,
-) {
-    let w = ui.available_width().max(40.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, alto), Sense::hover());
-    let target = frac.clamp(0.0, 1.0);
-    let disp = if animar {
-        ui.ctx()
-            .animate_value_with_time(ui.make_persistent_id(id_salt), target, 0.28)
-    } else {
-        target
-    };
-    let r = alto * 0.5;
-    ui.painter()
-        .rect_filled(rect, Rounding::same(r), p.track_idle);
-    if disp > 0.01 {
-        let fill_w = (rect.width() * disp).max(alto.min(rect.width()));
-        let fill_r = Rect::from_min_size(rect.min, egui::vec2(fill_w, alto));
-        ui.painter()
-            .rect_filled(fill_r, Rounding::same(r), color_lleno);
-    }
-}
-
-pub fn anillo_progreso(
-    painter: &egui::Painter,
-    center: Pos2,
-    r: f32,
-    grosor: f32,
-    frac: f32,
-    color_pista: Color32,
-    color_arco: Color32,
-) {
-    painter.circle_stroke(center, r, Stroke::new(grosor, color_pista));
-    let f = frac.clamp(0.0, 1.0);
-    if f <= 0.004 {
+pub fn dibujar_glow_radial(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
+    if color.a() == 0 || radius <= 1.0 {
         return;
     }
-    let segs = ((f * 72.0).ceil() as usize).max(4);
-    let start = -PI * 0.5;
-    let sweep = f * TAU;
-    let mut pts = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let ang = start + sweep * (i as f32 / segs as f32);
+    const SEGS: usize = 24;
+    let mid_r = radius * 0.50;
+    let mid_col = Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        (color.a() as f32 * 0.34) as u8,
+    );
+
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, color);
+
+    for i in 0..=SEGS {
+        let ang = (i as f32 / SEGS as f32) * TAU;
         let (s, c) = ang.sin_cos();
-        pts.push(egui::pos2(center.x + c * r, center.y + s * r));
+        mesh.colored_vertex(
+            egui::pos2(center.x + c * mid_r, center.y + s * mid_r),
+            mid_col,
+        );
     }
-    painter.add(Shape::line(pts.clone(), Stroke::new(grosor, color_arco)));
-    if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
-        painter.circle_filled(first, grosor * 0.5, color_arco);
-        painter.circle_filled(last, grosor * 0.5, color_arco);
+    let outer_start = mesh.vertices.len() as u32;
+    for i in 0..=SEGS {
+        let ang = (i as f32 / SEGS as f32) * TAU;
+        let (s, c) = ang.sin_cos();
+        mesh.colored_vertex(
+            egui::pos2(center.x + c * radius, center.y + s * radius),
+            Color32::TRANSPARENT,
+        );
     }
+
+    for i in 0..SEGS as u32 {
+        let m0 = 1 + i;
+        let m1 = 1 + i + 1;
+        let o0 = outer_start + i;
+        let o1 = outer_start + i + 1;
+        mesh.add_triangle(0, m0, m1);
+        mesh.add_triangle(m0, o0, o1);
+        mesh.add_triangle(m0, o1, m1);
+    }
+
+    painter.add(Shape::mesh(mesh));
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum Icono {
-    Inicio,
-    Entrenar,
-    Plan,
-    Catalogo,
-    Perfil,
-    Ajustes,
-    Play,
-    Pause,
-    Reset,
-    Check,
-    Mas,
-    Menos,
-    Cerrar,
-    Editar,
-    Camara,
-    Basura,
-    FlechaDer,
-    FlechaIzq,
-    Fuego,
-    Reloj,
-    Trofeo,
-    Advertencia,
-}
-
-pub fn dibujar_icono(
+pub fn dibujar_fondo_solido(
     painter: &egui::Painter,
-    icono: Icono,
-    c: Pos2,
-    sz: f32,
-    col: Color32,
-    grosor: f32,
+    rect: Rect,
+    time: f64,
+    pal: &Palette,
+    resplandor_sutil: bool,
 ) {
-    let r = sz * 0.48;
-    let st = Stroke::new(grosor, col);
-    match icono {
-        Icono::Inicio => {
-            let pts = vec![
-                egui::pos2(c.x - r, c.y - r * 0.08),
-                egui::pos2(c.x, c.y - r * 0.92),
-                egui::pos2(c.x + r, c.y - r * 0.08),
-            ];
-            painter.add(Shape::line(pts, st));
-            let body = vec![
-                egui::pos2(c.x - r * 0.68, c.y - r * 0.22),
-                egui::pos2(c.x - r * 0.68, c.y + r * 0.86),
-                egui::pos2(c.x + r * 0.68, c.y + r * 0.86),
-                egui::pos2(c.x + r * 0.68, c.y - r * 0.22),
-            ];
-            painter.add(Shape::line(body, st));
-        }
-        Icono::Entrenar => {
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.68, c.y), egui::pos2(c.x + r * 0.68, c.y)],
-                st,
-            );
-            for sx in [-1.0_f32, 1.0_f32] {
-                let x1 = c.x + sx * r * 0.56;
-                let x2 = c.x + sx * r * 0.84;
-                painter.line_segment(
-                    [egui::pos2(x1, c.y - r * 0.56), egui::pos2(x1, c.y + r * 0.56)],
-                    Stroke::new(grosor * 1.15, col),
-                );
-                painter.line_segment(
-                    [egui::pos2(x2, c.y - r * 0.36), egui::pos2(x2, c.y + r * 0.36)],
-                    st,
-                );
+    painter.rect_filled(rect, Rounding::ZERO, pal.bg_solid);
+
+    if resplandor_sutil {
+        let t = time as f32;
+        let w = rect.width();
+        let h = rect.height();
+        let r_top = w.max(h) * 0.44;
+        let p_top = egui::pos2(
+            rect.left() + w * (0.28 + 0.06 * (t * 0.14).sin()),
+            rect.top() + h * (0.14 + 0.04 * (t * 0.11).cos()),
+        );
+        dibujar_glow_radial(
+            painter,
+            p_top,
+            r_top,
+            Color32::from_rgba_unmultiplied(
+                pal.accent.r(),
+                pal.accent.g(),
+                pal.accent.b(),
+                if pal.es_claro { 14 } else { 20 },
+            ),
+        );
+        let p_bot = egui::pos2(
+            rect.left() + w * (0.64 - 0.06 * (t * 0.12).cos()),
+            rect.bottom() - h * 0.10,
+        );
+        dibujar_glow_radial(
+            painter,
+            p_bot,
+            w.max(h) * 0.40,
+            Color32::from_rgba_unmultiplied(
+                pal.accent.r(),
+                pal.accent.g(),
+                pal.accent.b(),
+                if pal.es_claro { 10 } else { 18 },
+            ),
+        );
+    }
+}
+
+pub fn glass_card<R>(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    rounding: f32,
+    pad: Vec2,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    glass_card_custom(
+        ui,
+        pal,
+        pal.glass_fill,
+        pal.glass_rim_side,
+        rounding,
+        pad,
+        add_contents,
+    )
+}
+
+pub fn glass_card_hero<R>(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    rounding: f32,
+    pad: Vec2,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    glass_card_custom(
+        ui,
+        pal,
+        pal.glass_fill_hero,
+        pal.accent_line,
+        rounding,
+        pad,
+        add_contents,
+    )
+}
+
+pub fn glass_card_custom<R>(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    fill: Color32,
+    border: Color32,
+    rounding: f32,
+    pad: Vec2,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let bg_slot = ui.painter().add(Shape::Noop);
+    let fg_slot = ui.painter().add(Shape::Noop);
+
+    let frame = egui::Frame::none().inner_margin(Margin::symmetric(pad.x, pad.y));
+    let inner = frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        add_contents(ui)
+    });
+
+    let rect = inner.response.rect;
+    let r = Rounding::same(rounding.min(rect.height() * 0.5).min(rect.width() * 0.5));
+
+    let bg = vec![
+        Shape::rect_filled(
+            rect.translate(egui::vec2(0.0, 2.0)),
+            r,
+            if pal.es_claro {
+                pal.glass_shadow
+            } else {
+                pal.glass_shadow_soft
+            },
+        ),
+        Shape::rect_filled(rect, r, fill),
+    ];
+    ui.painter().set(bg_slot, Shape::Vec(bg));
+
+    ui.painter()
+        .set(fg_slot, Shape::rect_stroke(rect, r, Stroke::new(1.0, border)));
+
+    inner
+}
+
+pub fn badge_pill(ui: &mut egui::Ui, pal: &Palette, text: &str, fg: Color32, bg: Color32) {
+    egui::Frame::none()
+        .fill(bg)
+        .rounding(Rounding::same(99.0))
+        .stroke(Stroke::new(
+            0.9,
+            Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 95),
+        ))
+        .inner_margin(Margin::symmetric(9.0, 3.0))
+        .show(ui, |ui| {
+            ui.label(rich_bold(text, pal.fs(11.0), fg));
+        });
+}
+
+// Botón estilo cápsula Rustify: activo = blanco suave con texto oscuro, inactivo = gris humo
+pub fn boton_pill(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    texto: &str,
+    alto: f32,
+    ancho: f32,
+    activo: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
+    let press_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("pill_press"),
+        resp.is_pointer_button_down_on(),
+        0.09,
+    );
+    let draw_rect = rect.shrink(press_t * 1.1);
+    let painter = ui.painter();
+    let r = Rounding::same(draw_rect.height() * 0.5);
+
+    let (fill, border, text_col) = if activo {
+        (pal.pill_active_bg, pal.pill_active_bg, pal.pill_active_fg)
+    } else if press_t > 0.2 || resp.hovered() {
+        (pal.glass_fill_elevated, pal.glass_rim_top, pal.text_primary)
+    } else {
+        (pal.pill_idle_bg, pal.glass_rim_side, pal.text_primary)
+    };
+
+    painter.rect_filled(draw_rect, r, fill);
+    if !activo {
+        painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    }
+
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    let f = if activo { font_bold(f_sz) } else { font_reg(f_sz) };
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        f,
+        text_col,
+    );
+
+    resp
+}
+
+// Botón principal estilo cápsula: destacado = color de acento (durazno), secundario = humo
+pub fn boton_cristal(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    texto: &str,
+    alto: f32,
+    ancho: f32,
+    destacado: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
+    let press_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("btn_press"),
+        resp.is_pointer_button_down_on(),
+        0.09,
+    );
+    let draw_rect = rect.shrink(press_t * 1.1);
+    let painter = ui.painter();
+    let r = Rounding::same(draw_rect.height() * 0.5);
+
+    let (fill, border, text_col) = if destacado {
+        let base = if press_t > 0.25 {
+            pal.accent_soft
+        } else {
+            pal.accent
+        };
+        (base, base, pal.on_accent)
+    } else if press_t > 0.2 || resp.hovered() {
+        (pal.glass_fill_elevated, pal.glass_rim_top, pal.text_primary)
+    } else {
+        (pal.pill_idle_bg, pal.glass_rim_side, pal.text_primary)
+    };
+
+    painter.rect_filled(draw_rect, r, fill);
+    if !destacado {
+        painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    }
+
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    let f = if destacado { font_bold(f_sz) } else { font_reg(f_sz) };
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        f,
+        text_col,
+    );
+
+    resp
+}
+
+pub fn boton_peligro(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    texto: &str,
+    alto: f32,
+    ancho: f32,
+    confirmado: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
+    let press_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("dng_press"),
+        resp.is_pointer_button_down_on(),
+        0.09,
+    );
+    let draw_rect = rect.shrink(press_t * 1.1);
+    let painter = ui.painter();
+    let r = Rounding::same(draw_rect.height() * 0.5);
+
+    let (fill, border, fg) = if confirmado {
+        (pal.danger, pal.danger, contrast_on(pal.danger))
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(pal.danger.r(), pal.danger.g(), pal.danger.b(), 28),
+            Color32::from_rgba_unmultiplied(pal.danger.r(), pal.danger.g(), pal.danger.b(), 120),
+            pal.danger,
+        )
+    };
+
+    painter.rect_filled(draw_rect, r, fill);
+    painter.rect_stroke(draw_rect, r, Stroke::new(1.0, border));
+    let f_sz = pal.fs(if alto >= 40.0 { 14.0 } else { 12.0 });
+    painter.text(
+        snap_pos(painter, draw_rect.center()),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        if confirmado {
+            font_bold(f_sz)
+        } else {
+            font_reg(f_sz)
+        },
+        fg,
+    );
+    resp
+}
+
+pub fn switch_cristal(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    activo: &mut bool,
+    animar: bool,
+) -> egui::Response {
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(50.0, 28.0), Sense::click());
+    if resp.clicked() {
+        *activo = !*activo;
+        resp.mark_changed();
+    }
+    let t = if animar {
+        ui.ctx().animate_bool_with_time(resp.id, *activo, 0.16)
+    } else if *activo {
+        1.0
+    } else {
+        0.0
+    };
+
+    let off_col = if pal.es_claro {
+        Color32::from_rgb(200, 208, 220)
+    } else {
+        Color32::from_rgb(56, 60, 70)
+    };
+    let track_fill = lerp_col(off_col, pal.accent, t);
+    let track_stroke = if *activo { pal.accent } else { pal.glass_rim_side };
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(14.0), track_fill);
+    painter.rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0, track_stroke));
+
+    let x_min = rect.left() + 14.0;
+    let x_max = rect.right() - 14.0;
+    let knob = egui::pos2(x_min + (x_max - x_min) * t, rect.center().y);
+    painter.circle_filled(knob + egui::vec2(0.0, 1.0), 10.0, pal.glass_shadow_soft);
+    let knob_col = if *activo {
+        pal.on_accent
+    } else if pal.es_claro {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(232, 234, 240)
+    };
+    painter.circle_filled(knob, 9.6, knob_col);
+
+    resp
+}
+
+// Slider minimalista estilo Rustify (riel delgado + perilla circular blanca)
+pub fn slider_rustify(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    use_accent: bool,
+) -> egui::Response {
+    let w = ui.available_width().max(60.0);
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click_and_drag());
+    let span = (max - min).max(f32::EPSILON);
+    let knob_r = if resp.dragged() || resp.hovered() {
+        7.8
+    } else {
+        6.5
+    };
+    let x0 = rect.left() + 8.0;
+    let x1 = rect.right() - 8.0;
+    let rail_w = (x1 - x0).max(1.0);
+
+    if resp.clicked() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let frac = ((pos.x - x0) / rail_w).clamp(0.0, 1.0);
+            let nuevo = min + frac * span;
+            if (nuevo - *value).abs() > 1e-4 {
+                *value = nuevo;
+                resp.mark_changed();
             }
         }
-        Icono::Plan => {
-            let box_r = Rect::from_center_size(
-                egui::pos2(c.x, c.y + r * 0.12),
-                egui::vec2(r * 1.68, r * 1.44),
+    }
+
+    let frac = ((*value - min) / span).clamp(0.0, 1.0);
+    let cy = rect.center().y;
+    let knob_x = x0 + frac * rail_w;
+    let painter = ui.painter();
+
+    let rail_rect = Rect::from_min_max(egui::pos2(x0, cy - 2.0), egui::pos2(x1, cy + 2.0));
+    painter.rect_filled(rail_rect, Rounding::same(2.0), pal.track_idle);
+
+    let fill_col = if use_accent {
+        pal.accent
+    } else {
+        pal.pill_active_bg
+    };
+    if knob_x > x0 + 0.5 {
+        let active_rect = Rect::from_min_max(egui::pos2(x0, cy - 2.0), egui::pos2(knob_x, cy + 2.0));
+        painter.rect_filled(active_rect, Rounding::same(2.0), fill_col);
+    }
+
+    let knob_pos = egui::pos2(knob_x, cy);
+    painter.circle_filled(
+        knob_pos + egui::vec2(0.0, 1.0),
+        knob_r + 0.5,
+        pal.glass_shadow_soft,
+    );
+    let knob_col = if use_accent && pal.es_claro {
+        pal.accent
+    } else if pal.es_claro {
+        pal.pill_active_bg
+    } else {
+        Color32::from_rgb(246, 247, 250)
+    };
+    painter.circle_filled(knob_pos, knob_r, knob_col);
+
+    resp
+}
+
+pub fn tarjeta_tema(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    modo: ModoFondo,
+    seleccionado: bool,
+    ancho: f32,
+) -> egui::Response {
+    let alto = 74.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ancho, alto), Sense::click());
+    let (bg_sw, card_sw, rim_sw) = fondo_swatch(modo);
+    let painter = ui.painter();
+    let r = Rounding::same(14.0);
+
+    painter.rect_filled(rect, r, bg_sw);
+
+    let mini = Rect::from_min_max(
+        egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
+        egui::pos2(rect.right() - 8.0, rect.top() + 30.0),
+    );
+    painter.rect_filled(mini, Rounding::same(7.0), card_sw);
+    painter.rect_stroke(mini, Rounding::same(7.0), Stroke::new(0.8, rim_sw));
+
+    let dot_col = if seleccionado {
+        pal.accent
+    } else if modo == ModoFondo::RustifyOscuro {
+        accent_swatch(TemaAcento::DuraznoCalido, false)
+    } else {
+        accent_swatch(
+            if modo.es_claro() {
+                TemaAcento::DuraznoCalido
+            } else {
+                TemaAcento::TitanioHielo
+            },
+            modo.es_claro(),
+        )
+    };
+    painter.rect_filled(
+        Rect::from_min_size(mini.left_top() + egui::vec2(7.0, 8.0), egui::vec2(26.0, 6.0)),
+        Rounding::same(3.0),
+        dot_col,
+    );
+    painter.circle_filled(egui::pos2(mini.right() - 10.0, mini.center().y), 3.8, rim_sw);
+
+    let title_col = if modo.es_claro() {
+        Color32::from_rgb(20, 24, 32)
+    } else {
+        Color32::from_rgb(242, 243, 246)
+    };
+    let sub_col = if modo.es_claro() {
+        Color32::from_rgb(90, 100, 118)
+    } else {
+        Color32::from_rgb(152, 160, 174)
+    };
+
+    painter.text(
+        snap_pos(painter, egui::pos2(rect.left() + 10.0, rect.top() + 44.0)),
+        egui::Align2::LEFT_CENTER,
+        modo.nombre(),
+        font_bold(pal.fs(12.0)),
+        title_col,
+    );
+    painter.text(
+        snap_pos(painter, egui::pos2(rect.left() + 10.0, rect.top() + 59.0)),
+        egui::Align2::LEFT_CENTER,
+        modo.subtitulo(),
+        font_reg(pal.fs(11.0)),
+        sub_col,
+    );
+
+    let border_col = if seleccionado { pal.accent } else { rim_sw };
+    painter.rect_stroke(
+        rect,
+        r,
+        Stroke::new(if seleccionado { 2.0 } else { 1.0 }, border_col),
+    );
+
+    if seleccionado {
+        let chk = egui::pos2(rect.right() - 14.0, rect.bottom() - 14.0);
+        painter.circle_filled(chk, 8.0, pal.accent);
+        dibujar_icono(painter, chk, 10.0, Icono::Check, pal.on_accent);
+    }
+
+    resp
+}
+
+pub fn dibujar_logo(
+    painter: &egui::Painter,
+    logo_tex: Option<&TextureHandle>,
+    center: Pos2,
+    size: f32,
+    pal: &Palette,
+) {
+    let rect = Rect::from_center_size(center, egui::vec2(size, size));
+    let outer_r = Rounding::same(size * 0.24);
+
+    if let Some(tex) = logo_tex {
+        painter.rect_filled(
+            rect.translate(egui::vec2(0.0, size * 0.04)).shrink(size * 0.04),
+            outer_r,
+            pal.glass_shadow_soft,
+        );
+        painter.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
+
+    painter.rect_filled(rect, outer_r, pal.glass_fill_elevated);
+    painter.rect_stroke(rect, outer_r, Stroke::new(1.5, pal.accent));
+    dibujar_icono(painter, center, size * 0.52, Icono::Ejercicios, pal.accent_soft);
+}
+
+#[derive(Clone, Copy)]
+pub enum Icono {
+    Inicio,
+    Dias,
+    Ejercicios,
+    Entreno,
+    Ajustes,
+    Check,
+    ChevronDown,
+    Imagen,
+    Warning,
+}
+
+pub fn dibujar_icono(painter: &egui::Painter, c: Pos2, size: f32, icono: Icono, color: Color32) {
+    let s = size * 0.44;
+    let st = Stroke::new((size * 0.084).max(1.4), color);
+    match icono {
+        Icono::Inicio => {
+            let roof = vec![
+                egui::pos2(c.x - s, c.y + s * 0.04),
+                egui::pos2(c.x, c.y - s * 0.85),
+                egui::pos2(c.x + s, c.y + s * 0.04),
+            ];
+            painter.add(Shape::line(roof, st));
+            let base = Rect::from_min_max(
+                egui::pos2(c.x - s * 0.68, c.y - s * 0.04),
+                egui::pos2(c.x + s * 0.68, c.y + s * 0.86),
             );
-            painter.rect_stroke(box_r, Rounding::same(r * 0.26), st);
+            painter.rect_stroke(base, Rounding::same(2.0), st);
+        }
+        Icono::Dias => {
+            let box_r = Rect::from_center_size(
+                c + egui::vec2(0.0, s * 0.10),
+                egui::vec2(s * 1.72, s * 1.52),
+            );
+            painter.rect_stroke(box_r, Rounding::same(3.0), st);
             painter.line_segment(
                 [
-                    egui::pos2(box_r.left(), box_r.top() + r * 0.48),
-                    egui::pos2(box_r.right(), box_r.top() + r * 0.48),
+                    egui::pos2(box_r.left(), box_r.top() + s * 0.50),
+                    egui::pos2(box_r.right(), box_r.top() + s * 0.50),
                 ],
                 st,
             );
-            for sx in [-0.42_f32, 0.42_f32] {
-                let x = c.x + sx * r;
-                painter.line_segment(
-                    [egui::pos2(x, box_r.top() - r * 0.28), egui::pos2(x, box_r.top() + r * 0.12)],
-                    st,
-                );
-            }
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - s * 0.44, box_r.top() - s * 0.25),
+                    egui::pos2(c.x - s * 0.44, box_r.top() + s * 0.14),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + s * 0.44, box_r.top() - s * 0.25),
+                    egui::pos2(c.x + s * 0.44, box_r.top() + s * 0.14),
+                ],
+                st,
+            );
+            painter.circle_filled(
+                egui::pos2(c.x - s * 0.34, c.y + s * 0.36),
+                (size * 0.068).max(1.3),
+                color,
+            );
+            painter.circle_filled(
+                egui::pos2(c.x + s * 0.34, c.y + s * 0.36),
+                (size * 0.068).max(1.3),
+                color,
+            );
         }
-        Icono::Catalogo => {
-            let d = r * 0.42;
-            let sq = r * 0.62;
-            for sy in [-1.0_f32, 1.0_f32] {
-                for sx in [-1.0_f32, 1.0_f32] {
-                    let cr = Rect::from_center_size(
-                        egui::pos2(c.x + sx * d, c.y + sy * d),
-                        egui::vec2(sq, sq),
-                    );
-                    painter.rect_stroke(cr, Rounding::same(r * 0.18), st);
-                }
-            }
+        Icono::Ejercicios => {
+            painter.line_segment(
+                [egui::pos2(c.x - s * 0.90, c.y), egui::pos2(c.x + s * 0.90, c.y)],
+                st,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - s * 0.54, c.y - s * 0.56),
+                    egui::pos2(c.x - s * 0.54, c.y + s * 0.56),
+                ],
+                Stroke::new(st.width * 1.5, color),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + s * 0.54, c.y - s * 0.56),
+                    egui::pos2(c.x + s * 0.54, c.y + s * 0.56),
+                ],
+                Stroke::new(st.width * 1.5, color),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - s * 0.84, c.y - s * 0.32),
+                    egui::pos2(c.x - s * 0.84, c.y + s * 0.32),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + s * 0.84, c.y - s * 0.32),
+                    egui::pos2(c.x + s * 0.84, c.y + s * 0.32),
+                ],
+                st,
+            );
         }
-        Icono::Perfil => {
-            painter.circle_stroke(egui::pos2(c.x, c.y - r * 0.36), r * 0.38, st);
-            let mut arc = Vec::with_capacity(13);
-            for i in 0..=12 {
-                let ang = PI + PI * (i as f32 / 12.0);
-                let (s, cs) = ang.sin_cos();
-                arc.push(egui::pos2(c.x + cs * r * 0.78, c.y + r * 0.86 + s * r * 0.56));
-            }
-            painter.add(Shape::line(arc, st));
+        Icono::Entreno => {
+            painter.circle_stroke(c + egui::vec2(0.0, s * 0.10), s * 0.80, st);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - s * 0.28, c.y - s * 0.90),
+                    egui::pos2(c.x + s * 0.28, c.y - s * 0.90),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [c + egui::vec2(0.0, s * 0.10), egui::pos2(c.x + s * 0.34, c.y - s * 0.24)],
+                st,
+            );
         }
         Icono::Ajustes => {
-            for (idx, py) in [-0.52_f32, 0.0, 0.52].iter().enumerate() {
-                let y = c.y + py * r;
+            painter.circle_stroke(c, s * 0.45, st);
+            for i in 0..6 {
+                let ang = (i as f32) * TAU / 6.0;
+                let d = egui::vec2(ang.cos(), ang.sin());
                 painter.line_segment(
-                    [egui::pos2(c.x - r * 0.82, y), egui::pos2(c.x + r * 0.82, y)],
-                    st,
+                    [c + d * (s * 0.62), c + d * (s * 0.94)],
+                    Stroke::new(st.width * 1.3, color),
                 );
-                let kx = c.x + [-0.28_f32, 0.32, -0.10][idx] * r;
-                painter.circle_filled(egui::pos2(kx, y), r * 0.22, col);
             }
-        }
-        Icono::Play => {
-            let tri = vec![
-                egui::pos2(c.x - r * 0.42, c.y - r * 0.68),
-                egui::pos2(c.x + r * 0.72, c.y),
-                egui::pos2(c.x - r * 0.42, c.y + r * 0.68),
-            ];
-            painter.add(Shape::convex_polygon(tri, col, Stroke::NONE));
-        }
-        Icono::Pause => {
-            let w = r * 0.34;
-            let h = r * 1.24;
-            painter.rect_filled(
-                Rect::from_center_size(egui::pos2(c.x - r * 0.34, c.y), egui::vec2(w, h)),
-                Rounding::same(w * 0.35),
-                col,
-            );
-            painter.rect_filled(
-                Rect::from_center_size(egui::pos2(c.x + r * 0.34, c.y), egui::vec2(w, h)),
-                Rounding::same(w * 0.35),
-                col,
-            );
-        }
-        Icono::Reset => {
-            let mut arc = Vec::with_capacity(18);
-            for i in 0..=16 {
-                let ang = -PI * 0.75 + (TAU * 0.78) * (i as f32 / 16.0);
-                let (s, cs) = ang.sin_cos();
-                arc.push(egui::pos2(c.x + cs * r * 0.72, c.y + s * r * 0.72));
-            }
-            if let Some(&tip) = arc.first() {
-                painter.line_segment([tip, tip + egui::vec2(r * 0.38, -r * 0.08)], st);
-                painter.line_segment([tip, tip + egui::vec2(-r * 0.02, r * 0.38)], st);
-            }
-            painter.add(Shape::line(arc, st));
         }
         Icono::Check => {
             let pts = vec![
-                egui::pos2(c.x - r * 0.70, c.y + r * 0.04),
-                egui::pos2(c.x - r * 0.16, c.y + r * 0.58),
-                egui::pos2(c.x + r * 0.74, c.y - r * 0.52),
+                egui::pos2(c.x - s * 0.72, c.y + s * 0.05),
+                egui::pos2(c.x - s * 0.18, c.y + s * 0.56),
+                egui::pos2(c.x + s * 0.74, c.y - s * 0.50),
             ];
-            painter.add(Shape::line(pts, st));
+            painter.add(Shape::line(pts, Stroke::new(st.width * 1.25, color)));
         }
-        Icono::Mas => {
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.66, c.y), egui::pos2(c.x + r * 0.66, c.y)],
-                st,
-            );
-            painter.line_segment(
-                [egui::pos2(c.x, c.y - r * 0.66), egui::pos2(c.x, c.y + r * 0.66)],
-                st,
-            );
-        }
-        Icono::Menos => {
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.66, c.y), egui::pos2(c.x + r * 0.66, c.y)],
-                st,
-            );
-        }
-        Icono::Cerrar => {
-            let d = r * 0.58;
-            painter.line_segment(
-                [egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)],
-                st,
-            );
-            painter.line_segment(
-                [egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)],
-                st,
-            );
-        }
-        Icono::Editar => {
-            let d = r * 0.62;
-            let p1 = egui::pos2(c.x - d, c.y + d);
-            let p2 = egui::pos2(c.x + d * 0.90, c.y - d * 0.90);
-            painter.line_segment([p1, p2], st);
-            painter.line_segment(
-                [egui::pos2(c.x - d * 1.02, c.y + d * 1.02), egui::pos2(c.x - d * 0.45, c.y + d * 0.95)],
-                st,
-            );
-            painter.line_segment(
-                [egui::pos2(c.x - d * 1.02, c.y + d * 1.02), egui::pos2(c.x - d * 0.95, c.y + d * 0.45)],
-                st,
-            );
-            painter.line_segment(
-                [egui::pos2(c.x + d * 0.35, c.y - d * 0.95), egui::pos2(c.x + d * 0.98, c.y - d * 0.32)],
-                st,
-            );
-        }
-        Icono::Camara => {
-            let body = Rect::from_center_size(
-                egui::pos2(c.x, c.y + r * 0.08),
-                egui::vec2(r * 1.72, r * 1.24),
-            );
-            painter.rect_stroke(body, Rounding::same(r * 0.24), st);
-            painter.circle_stroke(body.center(), r * 0.34, st);
-            painter.line_segment(
-                [
-                    egui::pos2(c.x - r * 0.32, body.top() - r * 0.22),
-                    egui::pos2(c.x + r * 0.32, body.top() - r * 0.22),
-                ],
-                st,
-            );
-        }
-        Icono::Basura => {
-            let top_y = c.y - r * 0.46;
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.72, top_y), egui::pos2(c.x + r * 0.72, top_y)],
-                st,
-            );
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.26, top_y - r * 0.28), egui::pos2(c.x + r * 0.26, top_y - r * 0.28)],
-                st,
-            );
+        Icono::ChevronDown => {
             let pts = vec![
-                egui::pos2(c.x - r * 0.56, top_y),
-                egui::pos2(c.x - r * 0.44, c.y + r * 0.78),
-                egui::pos2(c.x + r * 0.44, c.y + r * 0.78),
-                egui::pos2(c.x + r * 0.56, top_y),
+                egui::pos2(c.x - s * 0.62, c.y - s * 0.25),
+                egui::pos2(c.x, c.y + s * 0.38),
+                egui::pos2(c.x + s * 0.62, c.y - s * 0.25),
             ];
             painter.add(Shape::line(pts, st));
         }
-        Icono::FlechaDer => {
-            let pts = vec![
-                egui::pos2(c.x - r * 0.26, c.y - r * 0.58),
-                egui::pos2(c.x + r * 0.34, c.y),
-                egui::pos2(c.x - r * 0.26, c.y + r * 0.58),
-            ];
-            painter.add(Shape::line(pts, st));
-        }
-        Icono::FlechaIzq => {
-            let pts = vec![
-                egui::pos2(c.x + r * 0.26, c.y - r * 0.58),
-                egui::pos2(c.x - r * 0.34, c.y),
-                egui::pos2(c.x + r * 0.26, c.y + r * 0.58),
-            ];
-            painter.add(Shape::line(pts, st));
-        }
-        Icono::Fuego => {
-            let pts = vec![
-                egui::pos2(c.x, c.y - r * 0.88),
-                egui::pos2(c.x + r * 0.62, c.y - r * 0.04),
-                egui::pos2(c.x + r * 0.42, c.y + r * 0.72),
-                egui::pos2(c.x, c.y + r * 0.86),
-                egui::pos2(c.x - r * 0.42, c.y + r * 0.72),
-                egui::pos2(c.x - r * 0.62, c.y - r * 0.04),
-                egui::pos2(c.x, c.y - r * 0.88),
-            ];
-            painter.add(Shape::line(pts, st));
-        }
-        Icono::Reloj => {
-            painter.circle_stroke(c, r * 0.80, st);
-            painter.line_segment([c, egui::pos2(c.x, c.y - r * 0.48)], st);
-            painter.line_segment([c, egui::pos2(c.x + r * 0.36, c.y + r * 0.14)], st);
-        }
-        Icono::Trofeo => {
-            let cup = vec![
-                egui::pos2(c.x - r * 0.56, c.y - r * 0.64),
-                egui::pos2(c.x + r * 0.56, c.y - r * 0.64),
-                egui::pos2(c.x + r * 0.34, c.y + r * 0.16),
-                egui::pos2(c.x - r * 0.34, c.y + r * 0.16),
-                egui::pos2(c.x - r * 0.56, c.y - r * 0.64),
-            ];
-            painter.add(Shape::line(cup, st));
-            painter.line_segment(
-                [egui::pos2(c.x, c.y + r * 0.16), egui::pos2(c.x, c.y + r * 0.72)],
-                st,
+        Icono::Imagen => {
+            let box_r = Rect::from_center_size(c, egui::vec2(s * 1.76, s * 1.44));
+            painter.rect_stroke(box_r, Rounding::same(2.5), st);
+            painter.circle_filled(
+                egui::pos2(box_r.left() + s * 0.48, box_r.top() + s * 0.46),
+                (size * 0.08).max(1.5),
+                color,
             );
-            painter.line_segment(
-                [egui::pos2(c.x - r * 0.42, c.y + r * 0.72), egui::pos2(c.x + r * 0.42, c.y + r * 0.72)],
-                st,
-            );
+            let mtn = vec![
+                egui::pos2(box_r.left() + s * 0.22, box_r.bottom() - s * 0.22),
+                egui::pos2(box_r.left() + s * 0.78, box_r.top() + s * 0.78),
+                egui::pos2(box_r.left() + s * 1.08, box_r.bottom() - s * 0.48),
+                egui::pos2(box_r.right() - s * 0.20, box_r.bottom() - s * 0.22),
+            ];
+            painter.add(Shape::line(mtn, st));
         }
-        Icono::Advertencia => {
+        Icono::Warning => {
             let tri = vec![
-                egui::pos2(c.x, c.y - r * 0.78),
-                egui::pos2(c.x + r * 0.82, c.y + r * 0.66),
-                egui::pos2(c.x - r * 0.82, c.y + r * 0.66),
-                egui::pos2(c.x, c.y - r * 0.78),
+                egui::pos2(c.x, c.y - s * 0.88),
+                egui::pos2(c.x + s * 0.90, c.y + s * 0.76),
+                egui::pos2(c.x - s * 0.90, c.y + s * 0.76),
+                egui::pos2(c.x, c.y - s * 0.88),
             ];
             painter.add(Shape::line(tri, st));
             painter.line_segment(
-                [egui::pos2(c.x, c.y - r * 0.24), egui::pos2(c.x, c.y + r * 0.22)],
+                [egui::pos2(c.x, c.y - s * 0.26), egui::pos2(c.x, c.y + s * 0.24)],
                 st,
             );
-            painter.circle_filled(egui::pos2(c.x, c.y + r * 0.44), grosor * 0.65, col);
+            painter.circle_filled(
+                egui::pos2(c.x, c.y + s * 0.50),
+                (size * 0.068).max(1.4),
+                color,
+            );
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn anillo_temporizador(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    progreso: f32,
+    tiempo_txt: &str,
+    etiqueta_txt: &str,
+    color_arco: Color32,
+    size: f32,
+    time: f64,
+    activo: bool,
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let painter = ui.painter();
+    let center = rect.center();
+    let radius = size * 0.41;
+
+    let pulse = if activo {
+        0.5 + 0.5 * ((time as f32) * 3.0).sin()
+    } else {
+        0.15
+    };
+
+    if activo {
+        dibujar_glow_radial(
+            painter,
+            center,
+            size * (0.47 + 0.02 * pulse),
+            Color32::from_rgba_unmultiplied(
+                color_arco.r(),
+                color_arco.g(),
+                color_arco.b(),
+                (18.0 + 20.0 * pulse) as u8,
+            ),
+        );
+    }
+
+    painter.circle_filled(center, radius - 4.0, pal.glass_surface_subtle);
+    painter.circle_stroke(center, radius - 4.0, Stroke::new(1.0, pal.glass_rim_side));
+
+    let outer_tick = radius + size * 0.05;
+    let major_col = if pal.es_claro {
+        Color32::from_rgba_unmultiplied(36, 48, 68, 120)
+    } else {
+        Color32::from_rgba_unmultiplied(218, 222, 232, 92)
+    };
+    let minor_col = if pal.es_claro {
+        Color32::from_rgba_unmultiplied(72, 84, 108, 42)
+    } else {
+        Color32::from_rgba_unmultiplied(156, 162, 178, 32)
+    };
+    for i in 0..60 {
+        let ang = -PI * 0.5 + (i as f32 / 60.0) * TAU;
+        let dir = egui::vec2(ang.cos(), ang.sin());
+        let es_mayor = i % 5 == 0;
+        let inner = outer_tick - if es_mayor { 7.0 } else { 3.5 };
+        painter.line_segment(
+            [center + dir * inner, center + dir * outer_tick],
+            Stroke::new(
+                if es_mayor { 1.3 } else { 0.8 },
+                if es_mayor { major_col } else { minor_col },
+            ),
+        );
+    }
+
+    let track_col = if pal.es_claro {
+        Color32::from_rgba_unmultiplied(36, 48, 68, 28)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+    };
+    painter.circle_stroke(center, radius, Stroke::new(8.0, track_col));
+
+    let p = progreso.clamp(0.0, 1.0);
+    if p > 0.004 {
+        let segs = ((68.0 * p) as usize).max(2);
+        let pts: Vec<Pos2> = (0..=segs)
+            .map(|i| {
+                let frac = i as f32 / segs as f32;
+                let ang = -PI * 0.5 + frac * p * TAU;
+                egui::pos2(center.x + ang.cos() * radius, center.y + ang.sin() * radius)
+            })
+            .collect();
+        if let Some(&fin) = pts.last() {
+            painter.add(Shape::line(pts, Stroke::new(7.5, color_arco)));
+            painter.circle_filled(fin, 5.0, Color32::WHITE);
+        }
+    }
+
+    painter.text(
+        snap_pos(painter, center - egui::vec2(0.0, size * 0.045)),
+        egui::Align2::CENTER_CENTER,
+        tiempo_txt,
+        font_bold(48.0),
+        pal.text_primary,
+    );
+    painter.text(
+        snap_pos(painter, center + egui::vec2(0.0, size * 0.145)),
+        egui::Align2::CENTER_CENTER,
+        etiqueta_txt,
+        font_bold(12.0),
+        color_arco,
+    );
 }
