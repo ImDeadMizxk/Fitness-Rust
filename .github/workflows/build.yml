@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -47,7 +50,7 @@ jobs:
               base = Image.open("icon.png").convert("RGBA")
               w, h = base.size
               side = min(w, h)
-              base = base.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+              base = base.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h - side) // 2))
               base = base.resize((512, 512), Image.Resampling.LANCZOS)
           else:
               base = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
@@ -94,3 +97,11 @@ jobs:
         with:
           name: pulseglass-apk
           path: target/debug/apk/*.apk
+
+      - name: Publicar APK en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PulseGlass v1.0.${{ github.run_number }}
+          body: "APK listo para instalar en Android. Descarga el archivo .apk en la sección Assets."
+          files: target/debug/apk/*.apk
