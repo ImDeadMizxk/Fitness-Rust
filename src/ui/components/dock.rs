@@ -8,7 +8,7 @@ impl FitnessApp {
         let w_total = ui.available_width();
         let side_pad = 12.0;
         let dock_w = (w_total - side_pad * 2.0).max(200.0);
-        let dock_h = 62.0;
+        let dock_h = 64.0;
 
         ui.add_space(4.0);
         let (outer, _) = ui.allocate_exact_size(egui::vec2(w_total, dock_h), Sense::hover());
@@ -46,7 +46,7 @@ impl FitnessApp {
             let activo = self.tab == *tab_id;
 
             if activo {
-                let pill_r = seg_rect.shrink2(egui::vec2(5.0, 6.0));
+                let pill_r = seg_rect.shrink2(egui::vec2(5.0, 5.0));
                 let t_anim = if self.data.ajustes.animaciones_fluidas {
                     crate::state::ease_out_cubic(self.tab_cambio.elapsed().as_secs_f32() / 0.22)
                 } else {
@@ -69,21 +69,21 @@ impl FitnessApp {
                         ((if pal.es_claro { 34.0 } else { 42.0 }) * t_anim) as u8,
                     ),
                 );
-                let dot_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 19.0);
-                painter.circle_filled(dot_c, 13.0, pal.accent);
-                theme::dibujar_icono(painter, dot_c, 16.0, *ico, pal.on_accent);
+                let dot_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 23.0);
+                painter.circle_filled(dot_c, 12.0, pal.accent);
+                theme::dibujar_icono(painter, dot_c, 14.5, *ico, pal.on_accent);
                 painter.text(
-                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 14.0)),
+                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 12.0)),
                     Align2::CENTER_CENTER,
                     *lbl,
                     theme::font_bold(pal.fs(11.0)),
                     pal.accent,
                 );
             } else {
-                let ico_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 22.0);
-                theme::dibujar_icono(painter, ico_c, 19.0, *ico, pal.text_secondary);
+                let ico_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 23.0);
+                theme::dibujar_icono(painter, ico_c, 18.5, *ico, pal.text_secondary);
                 painter.text(
-                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 14.0)),
+                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 12.0)),
                     Align2::CENTER_CENTER,
                     *lbl,
                     theme::font_reg(pal.fs(11.0)),
