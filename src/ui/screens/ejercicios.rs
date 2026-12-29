@@ -1,5 +1,5 @@
 use crate::models::{CategoriaEjercicio, ConfigEjercicio, Ejercicio, TipoMedida};
-use crate::state::{ancho_pill, FitnessApp, TecladoTarget};
+use crate::state::{ancho_pill, FitnessApp};
 use crate::theme::{self, Palette};
 use eframe::egui;
 
@@ -38,7 +38,6 @@ impl FitnessApp {
                 .clicked()
                 {
                     self.mostrar_form_nuevo_ej = !self.mostrar_form_nuevo_ej;
-                    self.teclado_target = None;
                 }
             });
         });
@@ -53,59 +52,20 @@ impl FitnessApp {
                     pal.text_primary,
                 ));
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let tw = (ui.available_width() - 86.0).max(120.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.nuevo_ej_nombre)
-                            .desired_width(tw)
-                            .font(theme::font_reg(pal.fs(14.0)))
-                            .hint_text("Nombre (ej. Fondos en barra)"),
-                    );
-                    if theme::boton_pill(
-                        ui,
-                        pal,
-                        "Teclado",
-                        34.0,
-                        78.0,
-                        self.teclado_target == Some(TecladoTarget::NuevoEjNombre),
-                    )
-                    .clicked()
-                    {
-                        self.teclado_target =
-                            if self.teclado_target == Some(TecladoTarget::NuevoEjNombre) {
-                                None
-                            } else {
-                                Some(TecladoTarget::NuevoEjNombre)
-                            };
-                    }
-                });
+                let tw = ui.available_width();
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.nuevo_ej_nombre)
+                        .desired_width(tw)
+                        .font(theme::font_reg(pal.fs(14.0)))
+                        .hint_text("Nombre (ej. Fondos en barra)"),
+                );
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let tw = (ui.available_width() - 86.0).max(120.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.nuevo_ej_desc)
-                            .desired_width(tw)
-                            .font(theme::font_reg(pal.fs(13.0)))
-                            .hint_text("Descripción corta (opcional)"),
-                    );
-                    if theme::boton_pill(
-                        ui,
-                        pal,
-                        "Teclado",
-                        34.0,
-                        78.0,
-                        self.teclado_target == Some(TecladoTarget::NuevoEjDesc),
-                    )
-                    .clicked()
-                    {
-                        self.teclado_target =
-                            if self.teclado_target == Some(TecladoTarget::NuevoEjDesc) {
-                                None
-                            } else {
-                                Some(TecladoTarget::NuevoEjDesc)
-                            };
-                    }
-                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.nuevo_ej_desc)
+                        .desired_width(tw)
+                        .font(theme::font_reg(pal.fs(13.0)))
+                        .hint_text("Descripción corta (opcional)"),
+                );
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -196,7 +156,6 @@ impl FitnessApp {
                         self.nuevo_ej_nombre.clear();
                         self.nuevo_ej_desc.clear();
                         self.mostrar_form_nuevo_ej = false;
-                        self.teclado_target = None;
                         changed = true;
                         self.mostrar_toast("Ejercicio añadido", false);
                     }
@@ -205,7 +164,7 @@ impl FitnessApp {
             ui.add_space(10.0);
         }
 
-        // Filtros por categoría en estilo Rustify (blanco activo / humo inactivo)
+        // Filtros por categoría
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let wt = ancho_pill(ui, "Todos", pal.fs(12.0), 12.0, 60.0);
@@ -280,7 +239,6 @@ impl FitnessApp {
                         };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            // Series
                             ui.label(theme::rich_reg("Series", pal.fs(11.0), pal.text_secondary));
                             if theme::boton_pill(ui, pal, "-", 28.0, 28.0, false).clicked() {
                                 cfg.series = cfg.series.saturating_sub(1).max(1);
@@ -296,7 +254,6 @@ impl FitnessApp {
                                 changed = true;
                             }
                             ui.add_space(6.0);
-                            // Reps/Seg
                             ui.label(theme::rich_reg(unidad, pal.fs(11.0), pal.text_secondary));
                             if theme::boton_pill(ui, pal, "-", 28.0, 28.0, false).clicked() {
                                 let step = if ej.tipo == TipoMedida::TiempoSegs {
