@@ -77,7 +77,7 @@ pub fn accent_swatch(tema: TemaAcento, claro: bool) -> Color32 {
 
 pub fn fondo_swatch(modo: ModoFondo) -> (Color32, Color32, Color32) {
     match modo {
-        ModoFondo::RustifyOscuro => (
+        ModoFondo::GlassOscure => (
             Color32::from_rgb(30, 32, 37),
             Color32::from_rgb(44, 47, 55),
             Color32::from_rgb(66, 70, 80),
