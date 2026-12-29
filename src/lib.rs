@@ -1,31 +1,29 @@
 mod data;
 mod models;
-mod storage;
 mod theme;
 
-use eframe::egui::{self, Color32, Rounding, Sense, Stroke, TextureHandle};
+use eframe::egui::{
+    self, Align2, Color32, Margin, Pos2, Rect, Rounding, Sense, Shape, Stroke, TextureHandle, Vec2,
+};
 use models::{
-    CategoriaEjercicio, Ejercicio, ModoFondo, NivelPersona, ObjetivoPersona, PerfilPersona,
-    RegistroSesion, TemaAcento, TipoMedida, DIAS_CORTO, DIAS_LARGO,
+    AppData, CategoriaEjercicio, ConfigEjercicio, DIAS_CORTO, DIAS_LARGO, Ejercicio, NivelPersona,
+    ObjetivoPersona, RegistroSesion, TipoMedida,
 };
 use std::collections::HashMap;
-use std::fs;
+use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
-use theme::{
-    accent_swatch, anillo_temporizador, aplicar_estilo_global, avatar_tone, badge_pill,
-    boton_cristal, boton_peligro, cargar_avatar_circular, cargar_miniatura_cuadrada,
-    dibujar_avatar_perfil, dibujar_fondo_solido, dibujar_icono, dibujar_logo, font_bold, font_reg,
-    glass_card, glass_card_hero, procesar_y_guardar_avatar, rich_bold, rich_med, rich_reg,
-    snap_pos, switch_cristal, tarjeta_tema, Icono, Palette,
-};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use theme::{Icono, Palette};
 
-const MAX_IMAGEN_BYTES: u64 = 15 * 1024 * 1024;
-const MAX_GALERIA_ITEMS: usize = 18;
+const DATA_FILE: &str = "fitness_glass_data.json";
+const DATA_TMP: &str = "fitness_glass_data.json.tmp";
+const LEGACY_FILES: [&str; 3] = ["ejercicios_data.json", "fitness_data.json", "datos.json"];
+const PICKED_READY: &str = "picked_avatar_ready.jpg";
+const PICKED_ERR: &str = "picked_avatar.err";
+const CROP_SRC: &str = "avatar_crop_src.jpg";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Pantalla {
-    Bienvenida,
+enum Tab {
     Inicio,
     Dias,
     Ejercicios,
@@ -33,1628 +31,1453 @@ enum Pantalla {
     Ajustes,
 }
 
-pub struct FitnessGlassApp {
-    data: models::AppData,
-    data_dir: Option<PathBuf>,
-    logo_tex: Option<TextureHandle>,
-    avatar_tex: HashMap<u32, (String, Option<TextureHandle>)>,
-    estado_guardado: String,
-    sucio: bool,
-    ultimo_estilo_key: Option<(u8, u8, u32, u32)>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TecladoTarget {
+    PerfilNombre,
+    RutinaDia(usize),
+    NuevoEjNombre,
+    NuevoEjDesc,
+}
 
-    pantalla: Pantalla,
-    pantalla_inicio: Instant,
-    dia_seleccionado: usize,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntrenoModo {
+    Ejercicio,
+    Descanso,
+    Completado,
+}
+
+struct EntrenoState {
+    dia_idx: usize,
+    item_idx: usize,
+    serie_actual: u32,
+    modo: EntrenoModo,
+    corriendo: bool,
+    restante: f32,
+    total_fase: f32,
+    inicio_sesion: Option<Instant>,
+    ultimo_tick: Option<Instant>,
+    series_hechas_total: u32,
+    ejercicios_completados: Vec<u32>,
+    guardado_registro: bool,
+}
+
+impl EntrenoState {
+    fn new(dia_idx: usize) -> Self {
+        Self {
+            dia_idx,
+            item_idx: 0,
+            serie_actual: 1,
+            modo: EntrenoModo::Ejercicio,
+            corriendo: false,
+            restante: 0.0,
+            total_fase: 0.0,
+            inicio_sesion: None,
+            ultimo_tick: None,
+            series_hechas_total: 0,
+            ejercicios_completados: Vec::new(),
+            guardado_registro: false,
+        }
+    }
+}
+
+struct CropState {
+    perfil_id: u32,
+    src_path: PathBuf,
+    tex: TextureHandle,
+    img_w: u32,
+    img_h: u32,
+    zoom: f32,
+    cx: f32,
+    cy: f32,
+    interactuando: bool,
+}
+
+struct SplashState {
+    inicio: Instant,
+    duracion: f32,
+    activo: bool,
+}
+
+struct Toast {
+    msg: String,
+    es_error: bool,
+    expira: Instant,
+}
+
+struct FitnessApp {
+    data: AppData,
+    files_dir: PathBuf,
+    #[cfg(target_os = "android")]
+    android_app: Option<winit::platform::android::activity::AndroidApp>,
+
+    tab: Tab,
+    dia_sel_dias: usize,
+    dia_sel_entreno: usize,
+    entreno: EntrenoState,
 
     filtro_cat: Option<CategoriaEjercicio>,
-    solo_activos: bool,
-    ej_expandido: Option<u32>,
-    confirmar_borrar_ej: Option<u32>,
-
-    modo_entreno_dia: Option<usize>,
-    entreno_ej_idx: usize,
-    es_descanso: bool,
-    duracion_actual: Duration,
-    restante: Duration,
-    corriendo: bool,
-    ultimo_tick: Option<Instant>,
-    series_hechas_ej: u32,
-    series_totales_sesion: u32,
-    ejercicios_completados: Vec<u32>,
-    inicio_sesion: Option<Instant>,
-
-    modal_nueva_persona: bool,
-    nuevo_nombre_persona: String,
-    nuevo_objetivo: ObjetivoPersona,
-    nuevo_nivel: NivelPersona,
-    nuevo_avatar_color: usize,
-
-    modal_editar_nombre: bool,
-    edit_nombre_persona: String,
-
-    modal_selector_avatar: bool,
-    galeria_rutas: Vec<PathBuf>,
-    galeria_pendiente: Vec<PathBuf>,
-    galeria_tex: HashMap<PathBuf, Option<TextureHandle>>,
-    galeria_acceso_externo: bool,
-
-    modal_nuevo_ejercicio: bool,
+    mostrar_form_nuevo_ej: bool,
     nuevo_ej_nombre: String,
+    nuevo_ej_desc: String,
     nuevo_ej_cat: CategoriaEjercicio,
     nuevo_ej_tipo: TipoMedida,
+    nuevo_ej_dif: usize,
 
-    confirmar_borrar_perfil: bool,
-    confirmar_reset_todo: bool,
+    mostrar_form_nuevo_perfil: bool,
+    nuevo_perfil_nombre: String,
+    teclado_target: Option<TecladoTarget>,
+    confirm_borrar_perfil: bool,
+    mostrar_confirm_reset: bool,
 
-    aviso: Option<(String, Instant)>,
+    // Fotos y galería
+    esperando_galeria_perfil: Option<u32>,
+    ultimo_poll_galeria: Instant,
+    crop: Option<CropState>,
+    avatar_textures: HashMap<u32, (String, TextureHandle)>,
+    avatar_rev: u64,
+    logo_tex: Option<TextureHandle>,
+
+    // Animación y guardado automático
+    splash: SplashState,
+    toast: Option<Toast>,
+    dirty: bool,
+    dirty_since: Option<Instant>,
+    ultimo_guardado: Option<Instant>,
+    error_guardado: Option<String>,
 }
 
-fn es_imagen_soportada(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let app_for_loop = app.clone();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Fitness Glass"),
+        event_loop_builder: Some(Box::new(move |builder| {
+            use winit::platform::android::EventLoopBuilderExtAndroid;
+            builder.with_android_app(app_for_loop.clone());
+        })),
+        ..Default::default()
     };
-    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+    let _ = eframe::run_native(
+        "Fitness Glass",
+        options,
+        Box::new(move |cc| Ok(Box::new(FitnessApp::new(cc, Some(app))))),
+    );
 }
 
-fn recolectar_imagenes_dir(
-    dir: &Path,
-    depth: usize,
-    out: &mut Vec<(SystemTime, PathBuf)>,
-    limite: usize,
-) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= limite {
-            break;
+#[cfg(target_os = "android")]
+fn solicitar_galeria_android(
+    app: &winit::platform::android::activity::AndroidApp,
+) -> Result<(), String> {
+    let vm_ptr = app.vm_as_ptr() as *mut jni::sys::JavaVM;
+    let act_ptr = app.activity_as_ptr() as jni::sys::jobject;
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return Err("Puente Android no disponible.".into());
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| format!("Error JVM: {e}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("Error JNI: {e}"))?;
+    let activity = unsafe { jni::objects::JObject::from_raw(act_ptr) };
+    let call_res = env.call_method(&activity, "solicitarGaleria", "()V", &[]);
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+        return Err("Android no pudo abrir la galería.".into());
+    }
+    call_res
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo lanzar la galería: {e}"))
+}
+
+fn fecha_desde_dias(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m as u32, d as u32)
+}
+
+fn hoy_local(zona_horaria_horas: i32) -> (usize, String) {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let local = secs + (zona_horaria_horas as i64) * 3600;
+    let days = local.div_euclid(86_400);
+    let dia_idx = ((days + 3).rem_euclid(7)) as usize;
+    let (y, m, d) = fecha_desde_dias(days);
+    (dia_idx, format!("{d:02}/{m:02}/{y}"))
+}
+
+fn cargar_datos(files_dir: &Path) -> AppData {
+    let main_path = files_dir.join(DATA_FILE);
+    if let Ok(txt) = std::fs::read_to_string(&main_path) {
+        if let Ok(mut parsed) = serde_json::from_str::<AppData>(&txt) {
+            parsed.sanitize();
+            return parsed;
         }
-        let path = entry.path();
-        let nombre = entry.file_name().to_string_lossy().to_string();
-        if nombre.starts_with('.') {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.is_dir() {
-            if depth > 0 {
-                recolectar_imagenes_dir(&path, depth - 1, out, limite);
+    }
+    for leg in LEGACY_FILES {
+        let p = files_dir.join(leg);
+        if let Ok(txt) = std::fs::read_to_string(&p) {
+            if let Ok(mut parsed) = serde_json::from_str::<AppData>(&txt) {
+                parsed.sanitize();
+                return parsed;
             }
-        } else if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_IMAGEN_BYTES {
-            if es_imagen_soportada(&path) {
-                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                out.push((mtime, path));
-            }
         }
     }
-    true
+    data::datos_iniciales()
 }
 
-fn escanear_imagenes_dispositivo(data_dir: &Option<PathBuf>) -> (Vec<PathBuf>, bool) {
-    let mut halladas: Vec<(SystemTime, PathBuf)> = Vec::new();
-    let mut acceso_externo = false;
-
-    if let Some(dir) = data_dir {
-        let priv_avatars = dir.join("avatars");
-        let _ = recolectar_imagenes_dir(&priv_avatars, 0, &mut halladas, 60);
+fn guardar_datos_en(files_dir: &Path, data: &AppData) -> Result<(), String> {
+    std::fs::create_dir_all(files_dir).map_err(|e| format!("Carpeta: {e}"))?;
+    let json = serde_json::to_string_pretty(data).map_err(|e| format!("JSON: {e}"))?;
+    let tmp = files_dir.join(DATA_TMP);
+    let dst = files_dir.join(DATA_FILE);
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Escritura: {e}"))?;
+    if std::fs::rename(&tmp, &dst).is_err() {
+        std::fs::write(&dst, json.as_bytes()).map_err(|e| format!("Guardado: {e}"))?;
+        let _ = std::fs::remove_file(&tmp);
     }
-
-    let app_ext_dirs = [
-        "/storage/emulated/0/Android/data/com.evan.ejercicios/files/avatars",
-        "/sdcard/Android/data/com.evan.ejercicios/files/avatars",
-    ];
-    for d in app_ext_dirs {
-        let _ = recolectar_imagenes_dir(Path::new(d), 0, &mut halladas, 100);
-    }
-
-    let ext_dirs = [
-        ("/storage/emulated/0/DCIM", 1_usize),
-        ("/storage/emulated/0/Pictures", 1),
-        ("/storage/emulated/0/Download", 0),
-        ("/sdcard/DCIM", 1),
-        ("/sdcard/Pictures", 1),
-        ("/sdcard/Download", 0),
-    ];
-    for (d, depth) in ext_dirs {
-        if recolectar_imagenes_dir(Path::new(d), depth, &mut halladas, 360) {
-            acceso_externo = true;
-        }
-    }
-
-    halladas.sort_by(|a, b| b.0.cmp(&a.0));
-
-    let mut unicas: Vec<PathBuf> = Vec::new();
-    let mut vistas_firma: Vec<(String, u64)> = Vec::new();
-    for (_, p) in halladas {
-        let fname = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if fname.starts_with("perfil_") && p.to_string_lossy().contains("/avatars/") {
-            continue;
-        }
-        let sz = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        if vistas_firma.iter().any(|(n, s)| n == &fname && *s == sz) {
-            continue;
-        }
-        vistas_firma.push((fname, sz));
-        unicas.push(p);
-        if unicas.len() >= MAX_GALERIA_ITEMS {
-            break;
-        }
-    }
-
-    (unicas, acceso_externo)
+    Ok(())
 }
 
-#[inline]
-fn ancho_chip(ui: &egui::Ui, pal: &Palette, texto: &str, min_w: f32) -> f32 {
-    let galley = ui
+fn formato_mm_ss(segs: f32) -> String {
+    let s = segs.max(0.0).ceil() as u32;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn ancho_pill(ui: &egui::Ui, texto: &str, size: f32, pad_x: f32, min_w: f32) -> f32 {
+    let g = ui
         .painter()
-        .layout_no_wrap(texto.to_owned(), font_reg(pal.fs(12.0)), pal.text_primary);
-    (galley.size().x + 24.0).max(min_w)
+        .layout_no_wrap(texto.to_owned(), theme::font_bold(size), Color32::WHITE);
+    (g.size().x + pad_x * 2.0).max(min_w)
 }
 
-impl FitnessGlassApp {
-    pub fn new(data_dir: Option<PathBuf>, logo_tex: Option<TextureHandle>) -> Self {
-        let (data, estado_guardado) = storage::cargar(&data_dir);
-        let hoy = storage::hoy_dia_semana_idx(data.ajustes.zona_horaria_horas);
-        let pantalla_inicial = if data.ajustes.mostrar_bienvenida {
-            Pantalla::Bienvenida
-        } else {
-            Pantalla::Inicio
-        };
-        let dur_def = Duration::from_secs(data.ajustes.descanso_default_secs as u64);
+impl FitnessApp {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        #[cfg(target_os = "android")] android_app: Option<
+            winit::platform::android::activity::AndroidApp,
+        >,
+        #[cfg(not(target_os = "android"))] _android_app: Option<()>,
+    ) -> Self {
+        theme::configurar_fuentes(&cc.egui_ctx);
+
+        #[cfg(target_os = "android")]
+        let files_dir = android_app
+            .as_ref()
+            .and_then(|a| a.internal_data_path())
+            .unwrap_or_else(|| PathBuf::from("/data/data/com.evan.ejercicios/files"));
+
+        #[cfg(not(target_os = "android"))]
+        let files_dir = PathBuf::from(".");
+
+        let _ = std::fs::create_dir_all(&files_dir);
+        let data = cargar_datos(&files_dir);
+        let (hoy_idx, _) = hoy_local(data.ajustes.zona_horaria_horas);
+        let logo_tex = theme::cargar_textura_logo(&cc.egui_ctx);
+        let mostrar_splash = data.ajustes.mostrar_bienvenida;
 
         let mut app = Self {
             data,
-            data_dir,
-            logo_tex,
-            avatar_tex: HashMap::new(),
-            estado_guardado,
-            sucio: false,
-            ultimo_estilo_key: None,
-            pantalla: pantalla_inicial,
-            pantalla_inicio: Instant::now(),
-            dia_seleccionado: hoy,
+            files_dir,
+            #[cfg(target_os = "android")]
+            android_app,
+            tab: Tab::Inicio,
+            dia_sel_dias: hoy_idx,
+            dia_sel_entreno: hoy_idx,
+            entreno: EntrenoState::new(hoy_idx),
             filtro_cat: None,
-            solo_activos: false,
-            ej_expandido: None,
-            confirmar_borrar_ej: None,
-            modo_entreno_dia: Some(hoy),
-            entreno_ej_idx: 0,
-            es_descanso: false,
-            duracion_actual: dur_def,
-            restante: dur_def,
-            corriendo: false,
-            ultimo_tick: None,
-            series_hechas_ej: 0,
-            series_totales_sesion: 0,
-            ejercicios_completados: Vec::new(),
-            inicio_sesion: None,
-            modal_nueva_persona: false,
-            nuevo_nombre_persona: String::new(),
-            nuevo_objetivo: ObjetivoPersona::Fuerza,
-            nuevo_nivel: NivelPersona::Intermedio,
-            nuevo_avatar_color: 0,
-            modal_editar_nombre: false,
-            edit_nombre_persona: String::new(),
-            modal_selector_avatar: false,
-            galeria_rutas: Vec::new(),
-            galeria_pendiente: Vec::new(),
-            galeria_tex: HashMap::new(),
-            galeria_acceso_externo: false,
-            modal_nuevo_ejercicio: false,
+            mostrar_form_nuevo_ej: false,
             nuevo_ej_nombre: String::new(),
+            nuevo_ej_desc: String::new(),
             nuevo_ej_cat: CategoriaEjercicio::Pecho,
             nuevo_ej_tipo: TipoMedida::Repeticiones,
-            confirmar_borrar_perfil: false,
-            confirmar_reset_todo: false,
-            aviso: None,
+            nuevo_ej_dif: 1,
+            mostrar_form_nuevo_perfil: false,
+            nuevo_perfil_nombre: String::new(),
+            teclado_target: None,
+            confirm_borrar_perfil: false,
+            mostrar_confirm_reset: false,
+            esperando_galeria_perfil: None,
+            ultimo_poll_galeria: Instant::now(),
+            crop: None,
+            avatar_textures: HashMap::new(),
+            avatar_rev: 1,
+            logo_tex,
+            splash: SplashState {
+                inicio: Instant::now(),
+                duracion: 2.6,
+                activo: mostrar_splash,
+            },
+            toast: None,
+            dirty: false,
+            dirty_since: None,
+            ultimo_guardado: Some(Instant::now()),
+            error_guardado: None,
         };
-        app.preparar_tiempo_ejercicio_actual();
+        app.preparar_ejercicio_entreno();
         app
     }
 
-    fn ir_a(&mut self, destino: Pantalla) {
-        if self.pantalla != destino {
-            self.pantalla = destino;
-            self.pantalla_inicio = Instant::now();
-            self.confirmar_borrar_ej = None;
-            self.confirmar_borrar_perfil = false;
-            self.confirmar_reset_todo = false;
+    fn mostrar_toast(&mut self, msg: impl Into<String>, es_error: bool) {
+        self.toast = Some(Toast {
+            msg: msg.into(),
+            es_error,
+            expira: Instant::now() + Duration::from_secs(if es_error { 4 } else { 2 }),
+        });
+    }
+
+    fn marcar_cambios(&mut self, inmediato: bool) {
+        self.dirty = true;
+        if self.dirty_since.is_none() {
+            self.dirty_since = Some(Instant::now());
+        }
+        if inmediato {
+            self.guardar_ahora_interno();
         }
     }
 
-    #[inline]
-    fn marcar_sucio(&mut self) {
-        self.sucio = true;
-    }
-
-    fn notificar(&mut self, msg: impl Into<String>) {
-        self.aviso = Some((msg.into(), Instant::now()));
-    }
-
-    fn guardar_ahora(&mut self) {
-        match storage::guardar(&self.data_dir, &self.data) {
-            Ok(msg) => {
-                self.estado_guardado = msg;
-                self.sucio = false;
+    fn guardar_ahora_interno(&mut self) {
+        match guardar_datos_en(&self.files_dir, &self.data) {
+            Ok(()) => {
+                self.dirty = false;
+                self.dirty_since = None;
+                self.ultimo_guardado = Some(Instant::now());
+                self.error_guardado = None;
             }
-            Err(err) => {
-                self.estado_guardado = err;
+            Err(e) => {
+                self.error_guardado = Some(e.clone());
+                self.mostrar_toast(format!("Error guardando: {e}"), true);
             }
         }
     }
 
-    fn sincronizar_avatares(&mut self, ctx: &egui::Context) {
-        for p in &self.data.perfiles {
-            match &p.avatar_path {
-                Some(path_str) if !path_str.is_empty() => {
-                    let ya_cargado = self
-                        .avatar_tex
-                        .get(&p.id)
-                        .map(|(k, _)| k == path_str)
-                        .unwrap_or(false);
-                    if !ya_cargado {
-                        let key = format!("avatar_{}_{}", p.id, path_str);
-                        let tex = cargar_avatar_circular(ctx, &key, Path::new(path_str));
-                        self.avatar_tex.insert(p.id, (path_str.clone(), tex));
-                    }
-                }
-                _ => {
-                    self.avatar_tex.remove(&p.id);
+    fn procesar_autoguardado(&mut self, ctx: &egui::Context) {
+        if self.dirty {
+            if let Some(t0) = self.dirty_since {
+                let transcurrido = t0.elapsed();
+                if transcurrido >= Duration::from_millis(260) {
+                    self.guardar_ahora_interno();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(120));
                 }
             }
         }
     }
 
-    fn textura_avatar(&self, perfil_id: u32) -> Option<TextureHandle> {
-        self.avatar_tex
-            .get(&perfil_id)
-            .and_then(|(_, t)| t.clone())
-    }
+    fn abrir_galeria_perfil(&mut self, perfil_id: u32) {
+        let _ = std::fs::remove_file(self.files_dir.join(PICKED_ERR));
+        let _ = std::fs::remove_file(self.files_dir.join(PICKED_READY));
+        self.esperando_galeria_perfil = Some(perfil_id);
 
-    fn escanear_galeria(&mut self) {
-        let (rutas, acceso) = escanear_imagenes_dispositivo(&self.data_dir);
-        self.galeria_acceso_externo = acceso;
-        self.galeria_pendiente = rutas
-            .iter()
-            .filter(|r| !self.galeria_tex.contains_key(*r))
-            .cloned()
-            .collect();
-        self.galeria_rutas = rutas;
-    }
-
-    fn cargar_siguiente_miniatura(&mut self, ctx: &egui::Context) {
-        if !self.modal_selector_avatar {
-            return;
-        }
-        if let Some(path) = self.galeria_pendiente.pop() {
-            let key = format!("thumb_{}", path.to_string_lossy());
-            let tex = cargar_miniatura_cuadrada(ctx, &key, &path, 128);
-            self.galeria_tex.insert(path, tex);
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-    }
-
-    fn aplicar_foto_perfil(&mut self, perfil_id: u32, origen: &Path) {
-        let destino_opt = self
-            .data_dir
-            .as_ref()
-            .map(|d| d.join("avatars").join(format!("perfil_{perfil_id}.png")));
-
-        let path_final = if let Some(dest) = destino_opt {
-            match procesar_y_guardar_avatar(origen, &dest) {
-                Ok(()) => dest.to_string_lossy().to_string(),
-                Err(e) => {
-                    self.notificar(e);
-                    return;
+        #[cfg(target_os = "android")]
+        {
+            if let Some(ref a) = self.android_app {
+                if let Err(e) = solicitar_galeria_android(a) {
+                    self.esperando_galeria_perfil = None;
+                    self.mostrar_toast(e, true);
                 }
+            } else {
+                self.esperando_galeria_perfil = None;
+                self.mostrar_toast("Actividad Android no iniciada.", true);
             }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.esperando_galeria_perfil = None;
+            self.mostrar_toast("La galería nativa funciona en el APK de Android.", true);
+        }
+    }
+
+    fn revisar_galeria_pendiente(&mut self, ctx: &egui::Context) {
+        let intervalo = if self.esperando_galeria_perfil.is_some() {
+            Duration::from_millis(220)
         } else {
-            origen.to_string_lossy().to_string()
+            Duration::from_millis(950)
         };
 
-        if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
-            p.avatar_path = Some(path_final);
+        if self.ultimo_poll_galeria.elapsed() < intervalo {
+            if self.esperando_galeria_perfil.is_some() {
+                ctx.request_repaint_after(Duration::from_millis(220));
+            }
+            return;
         }
-        self.avatar_tex.remove(&perfil_id);
-        self.modal_selector_avatar = false;
-        self.marcar_sucio();
-        self.notificar("Foto de perfil actualizada");
+        self.ultimo_poll_galeria = Instant::now();
+
+        let err_path = self.files_dir.join(PICKED_ERR);
+        if err_path.exists() {
+            if let Ok(msg) = std::fs::read_to_string(&err_path) {
+                let m = msg.trim().to_owned();
+                if !m.is_empty() {
+                    self.mostrar_toast(m, true);
+                }
+            }
+            let _ = std::fs::remove_file(&err_path);
+            self.esperando_galeria_perfil = None;
+        }
+
+        let ready_path = self.files_dir.join(PICKED_READY);
+        if ready_path.exists() {
+            let crop_path = self.files_dir.join(CROP_SRC);
+            let _ = std::fs::remove_file(&crop_path);
+            if std::fs::rename(&ready_path, &crop_path).is_err() {
+                if std::fs::copy(&ready_path, &crop_path).is_ok() {
+                    let _ = std::fs::remove_file(&ready_path);
+                }
+            }
+            let key = format!("crop_preview_{}", self.avatar_rev);
+            self.avatar_rev += 1;
+            if let Some((tex, img_w, img_h)) =
+                theme::cargar_preview_foto(ctx, &key, &crop_path, 1024)
+            {
+                let perfil_id = self
+                    .esperando_galeria_perfil
+                    .unwrap_or(self.data.perfil_activo_id);
+                self.crop = Some(CropState {
+                    perfil_id,
+                    src_path: crop_path,
+                    tex,
+                    img_w,
+                    img_h,
+                    zoom: 1.0,
+                    cx: 0.5,
+                    cy: 0.5,
+                    interactuando: false,
+                });
+            } else {
+                let _ = std::fs::remove_file(&crop_path);
+                self.mostrar_toast("No se pudo abrir la imagen seleccionada.", true);
+            }
+            self.esperando_galeria_perfil = None;
+        }
+
+        if self.esperando_galeria_perfil.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    fn obtener_textura_avatar(&mut self, ctx: &egui::Context, perfil_id: u32) -> Option<TextureHandle> {
+        let path_str = self
+            .data
+            .perfiles
+            .iter()
+            .find(|p| p.id == perfil_id)
+            .and_then(|p| p.avatar_path.clone())?;
+
+        if let Some((cached_path, tex)) = self.avatar_textures.get(&perfil_id) {
+            if cached_path == &path_str {
+                return Some(tex.clone());
+            }
+        }
+
+        let p = Path::new(&path_str);
+        if !p.exists() {
+            self.avatar_textures.remove(&perfil_id);
+            return None;
+        }
+        let key = format!("avatar_{perfil_id}_{}", self.avatar_rev);
+        if let Some(tex) = theme::cargar_avatar_circular(ctx, &key, p) {
+            self.avatar_textures.insert(perfil_id, (path_str, tex.clone()));
+            Some(tex)
+        } else {
+            None
+        }
+    }
+
+    fn aplicar_recorte_avatar(&mut self, perfil_id: u32, src: &Path, zoom: f32, cx: f32, cy: f32) {
+        let dest_name = format!("avatar_perfil_{perfil_id}_{}.png", self.avatar_rev);
+        self.avatar_rev += 1;
+        let dest_path = self.files_dir.join(&dest_name);
+
+        match theme::procesar_y_guardar_avatar_encuadre(src, &dest_path, zoom, cx, cy) {
+            Ok(()) => {
+                let mut viejo: Option<String> = None;
+                if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
+                    viejo = p.avatar_path.replace(dest_path.to_string_lossy().into_owned());
+                }
+                if let Some(v) = viejo {
+                    let vp = PathBuf::from(v);
+                    if vp != dest_path {
+                        let _ = std::fs::remove_file(vp);
+                    }
+                }
+                self.avatar_textures.remove(&perfil_id);
+                let _ = std::fs::remove_file(src);
+                self.marcar_cambios(true);
+                self.mostrar_toast("Foto de perfil actualizada", false);
+            }
+            Err(e) => {
+                self.mostrar_toast(e, true);
+            }
+        }
     }
 
     fn quitar_foto_perfil(&mut self, perfil_id: u32) {
-        let mut borrar_archivo: Option<PathBuf> = None;
+        let mut viejo = None;
         if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
-            if let Some(path_str) = p.avatar_path.take() {
-                if let Some(dir) = &self.data_dir {
-                    let priv_avatars = dir.join("avatars");
-                    let cand = PathBuf::from(&path_str);
-                    if cand.starts_with(&priv_avatars) {
-                        borrar_archivo = Some(cand);
-                    }
-                }
+            viejo = p.avatar_path.take();
+        }
+        if let Some(v) = viejo {
+            let _ = std::fs::remove_file(v);
+        }
+        self.avatar_textures.remove(&perfil_id);
+        self.marcar_cambios(true);
+        self.mostrar_toast("Foto eliminada", false);
+    }
+
+    fn restablecer_todo(&mut self) {
+        for p in &self.data.perfiles {
+            if let Some(ref path) = p.avatar_path {
+                let _ = std::fs::remove_file(path);
             }
         }
-        if let Some(f) = borrar_archivo {
-            let _ = fs::remove_file(f);
-        }
-        self.avatar_tex.remove(&perfil_id);
-        self.marcar_sucio();
-        self.notificar("Foto eliminada");
+        let _ = std::fs::remove_file(self.files_dir.join(CROP_SRC));
+        let _ = std::fs::remove_file(self.files_dir.join(PICKED_READY));
+        let _ = std::fs::remove_file(self.files_dir.join(PICKED_ERR));
+        self.avatar_textures.clear();
+        self.crop = None;
+        self.teclado_target = None;
+        self.confirm_borrar_perfil = false;
+        self.mostrar_confirm_reset = false;
+        self.data = data::datos_iniciales();
+        let (hoy_idx, _) = hoy_local(self.data.ajustes.zona_horaria_horas);
+        self.dia_sel_dias = hoy_idx;
+        self.dia_sel_entreno = hoy_idx;
+        self.entreno = EntrenoState::new(hoy_idx);
+        self.preparar_ejercicio_entreno();
+        self.marcar_cambios(true);
+        self.mostrar_toast("Todos los ajustes y datos fueron restablecidos", false);
     }
 
-    #[inline]
-    fn perfil_activo(&self) -> &PerfilPersona {
-        &self.data.perfiles[self.data.perfil_activo_idx()]
-    }
-
-    #[inline]
-    fn hoy_idx(&self) -> usize {
-        storage::hoy_dia_semana_idx(self.data.ajustes.zona_horaria_horas)
-    }
-
-    fn cola_entreno_ids(&self) -> Vec<u32> {
-        let perfil = self.perfil_activo();
-        if let Some(d) = self.modo_entreno_dia {
-            if let Some(pd) = perfil.plan_semanal.iter().find(|p| p.dia_idx == d) {
-                if !pd.ejercicio_ids.is_empty() {
-                    return pd.ejercicio_ids.clone();
-                }
-            }
-        }
-        perfil
-            .ejercicios
-            .iter()
-            .filter(|c| c.activo)
-            .map(|c| c.ejercicio_id)
-            .collect()
-    }
-
-    fn preparar_tiempo_ejercicio_actual(&mut self) {
-        let cola = self.cola_entreno_ids();
-        let secs = if let Some(&ej_id) = cola.get(self.entreno_ej_idx) {
-            let ej_tipo = self.data.buscar_ejercicio(ej_id).map(|e| e.tipo);
-            let cfg = self
-                .perfil_activo()
-                .ejercicios
-                .iter()
-                .find(|c| c.ejercicio_id == ej_id);
-            match (ej_tipo, cfg) {
-                (Some(TipoMedida::TiempoSegs), Some(c)) => c.valor.max(10) as u64,
-                (_, Some(c)) => c.descanso_secs.max(15) as u64,
-                _ => self.data.ajustes.descanso_default_secs as u64,
-            }
-        } else {
-            self.data.ajustes.descanso_default_secs as u64
+    fn ejercicios_del_dia(&self, dia_idx: usize) -> Vec<(Ejercicio, ConfigEjercicio)> {
+        let p_idx = self.data.perfil_activo_idx();
+        let perfil = &self.data.perfiles[p_idx];
+        let Some(plan) = perfil.plan_semanal.get(dia_idx) else {
+            return Vec::new();
         };
-        self.es_descanso = false;
-        self.duracion_actual = Duration::from_secs(secs);
-        self.restante = self.duracion_actual;
-        self.corriendo = false;
-        self.ultimo_tick = None;
-    }
-
-    fn iniciar_descanso(&mut self) {
-        let cola = self.cola_entreno_ids();
-        let descanso_secs = cola
-            .get(self.entreno_ej_idx)
-            .and_then(|id| {
-                self.perfil_activo()
+        let mut out = Vec::new();
+        for id in &plan.ejercicio_ids {
+            if let Some(ej) = self.data.buscar_ejercicio(*id) {
+                let cfg = perfil
                     .ejercicios
                     .iter()
                     .find(|c| c.ejercicio_id == *id)
-                    .map(|c| c.descanso_secs as u64)
-            })
-            .unwrap_or(self.data.ajustes.descanso_default_secs as u64);
-
-        self.es_descanso = true;
-        self.duracion_actual = Duration::from_secs(descanso_secs.max(10));
-        self.restante = self.duracion_actual;
-        self.corriendo = true;
-        self.ultimo_tick = Some(Instant::now());
-        if self.inicio_sesion.is_none() {
-            self.inicio_sesion = Some(Instant::now());
-        }
-    }
-
-    fn registrar_serie(&mut self) {
-        if self.inicio_sesion.is_none() {
-            self.inicio_sesion = Some(Instant::now());
-        }
-        self.series_hechas_ej += 1;
-        self.series_totales_sesion += 1;
-
-        let cola = self.cola_entreno_ids();
-        if let Some(&ej_id) = cola.get(self.entreno_ej_idx) {
-            let meta = self
-                .perfil_activo()
-                .ejercicios
-                .iter()
-                .find(|c| c.ejercicio_id == ej_id)
-                .map(|c| c.series)
-                .unwrap_or(3);
-            if self.series_hechas_ej >= meta && !self.ejercicios_completados.contains(&ej_id) {
-                self.ejercicios_completados.push(ej_id);
-                self.notificar("Ejercicio completado");
-            }
-        }
-        if self.data.ajustes.auto_descanso {
-            self.iniciar_descanso();
-        }
-    }
-
-    fn finalizar_sesion(&mut self) {
-        let hoy = self.hoy_idx();
-        let dia_idx = self.modo_entreno_dia.unwrap_or(hoy);
-        let dia_nombre = DIAS_LARGO[dia_idx % 7].to_string();
-        let rutina = self
-            .perfil_activo()
-            .plan_semanal
-            .iter()
-            .find(|p| p.dia_idx == dia_idx)
-            .map(|p| p.nombre_rutina.clone())
-            .unwrap_or_else(|| "Sesión libre".into());
-        let dur_mins = self
-            .inicio_sesion
-            .map(|i| ((i.elapsed().as_secs() + 59) / 60).max(1) as u32)
-            .unwrap_or(1);
-        let fecha = storage::fecha_hoy_corta(self.data.ajustes.zona_horaria_horas);
-        let hechos = self
-            .ejercicios_completados
-            .len()
-            .max(if self.series_totales_sesion > 0 { 1 } else { 0 });
-        let series = self.series_totales_sesion;
-
-        let idx = self.data.perfil_activo_idx();
-        self.data.perfiles[idx].historial.insert(
-            0,
-            RegistroSesion {
-                fecha,
-                dia_nombre,
-                rutina,
-                ejercicios_hechos: hechos,
-                series_totales: series,
-                duracion_mins: dur_mins,
-            },
-        );
-        self.data.perfiles[idx].historial.truncate(30);
-
-        self.series_hechas_ej = 0;
-        self.series_totales_sesion = 0;
-        self.ejercicios_completados.clear();
-        self.inicio_sesion = None;
-        self.entreno_ej_idx = 0;
-        self.preparar_tiempo_ejercicio_actual();
-        self.marcar_sucio();
-        self.notificar("Sesión guardada en historial");
-    }
-
-    fn actualizar_reloj(&mut self) {
-        if self.corriendo {
-            let ahora = Instant::now();
-            if let Some(prev) = self.ultimo_tick {
-                let delta = ahora.saturating_duration_since(prev);
-                self.restante = self.restante.saturating_sub(delta);
-                if self.restante.is_zero() {
-                    self.corriendo = false;
-                    self.ultimo_tick = None;
-                    if self.es_descanso {
-                        self.es_descanso = false;
-                        self.notificar("Descanso finalizado");
-                        self.preparar_tiempo_ejercicio_actual();
-                    } else {
-                        self.registrar_serie();
-                    }
-                    return;
-                }
-            }
-            self.ultimo_tick = Some(ahora);
-        } else {
-            self.ultimo_tick = None;
-        }
-    }
-
-    fn render_selector_colores_avatar(ui: &mut egui::Ui, pal: &Palette, seleccionado: &mut usize) -> bool {
-        let mut cambio = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for i in 0..8 {
-                let (ring, core, _) = avatar_tone(i, pal.es_claro);
-                let sel = (*seleccionado % 8) == i;
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::click());
-                ui.painter().circle_filled(r.center(), 12.0, core);
-                ui.painter()
-                    .circle_stroke(r.center(), 12.0, Stroke::new(if sel { 2.4 } else { 1.3 }, ring));
-                if sel {
-                    dibujar_icono(ui.painter(), r.center(), 12.0, Icono::Check, ring);
-                }
-                if resp.clicked() {
-                    *seleccionado = i;
-                    cambio = true;
-                }
-            }
-        });
-        cambio
-    }
-
-    fn render_selector_avatar(&mut self, ui: &mut egui::Ui, pal: &Palette, perfil_id: u32) {
-        let p_snap = self.data.perfiles.iter().find(|p| p.id == perfil_id).cloned();
-        let Some(perfil) = p_snap else {
-            return;
-        };
-        let tex_actual = self.textura_avatar(perfil_id);
-        let tiene_foto = perfil.avatar_path.is_some();
-        let mut color_sel = perfil.avatar_color_idx;
-        let mut cerrar = false;
-        let mut reescanear = false;
-        let mut quitar = false;
-        let mut elegir_foto: Option<PathBuf> = None;
-
-        ui.add_space(10.0);
-        glass_card(ui, pal, 16.0, egui::vec2(14.0, 12.0), |ui| {
-            ui.horizontal(|ui| {
-                let (av_rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
-                dibujar_avatar_perfil(
-                    ui.painter(),
-                    av_rect.center(),
-                    24.0,
-                    perfil.avatar_color_idx,
-                    &perfil.nombre,
-                    tex_actual.as_ref(),
-                    pal.es_claro,
-                );
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    ui.label(rich_bold("Imagen de perfil", pal.fs(14.0), pal.text_primary));
-                    ui.label(rich_reg(
-                        if tiene_foto {
-                            "Foto activa · puedes cambiarla abajo"
-                        } else {
-                            "Elige una foto o color de anillo"
+                    .cloned()
+                    .unwrap_or(ConfigEjercicio {
+                        ejercicio_id: *id,
+                        activo: true,
+                        series: 3,
+                        valor: match ej.tipo {
+                            TipoMedida::Repeticiones => 12,
+                            TipoMedida::TiempoSegs => 45,
                         },
-                        pal.fs(11.0),
-                        pal.text_secondary,
-                    ));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if boton_cristal(ui, pal, "Cerrar", 28.0, 68.0, false).clicked() {
-                        cerrar = true;
-                    }
-                });
-            });
-
-            ui.add_space(10.0);
-            ui.label(rich_bold("COLOR DE ANILLO", pal.fs(11.0), pal.text_muted));
-            ui.add_space(6.0);
-            let cambio_color = Self::render_selector_colores_avatar(ui, pal, &mut color_sel);
-            if cambio_color {
-                if let Some(p) = self.data.perfiles.iter_mut().find(|p| p.id == perfil_id) {
-                    p.avatar_color_idx = color_sel;
-                }
-                self.marcar_sucio();
-            }
-
-            ui.add_space(10.0);
-            let hw = (ui.available_width() - 8.0) * 0.5;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "Reescanear fotos", 32.0, if tiene_foto { hw } else { ui.available_width() }, false).clicked() {
-                    reescanear = true;
-                }
-                if tiene_foto && boton_peligro(ui, pal, "Quitar foto", 32.0, hw, false).clicked() {
-                    quitar = true;
-                }
-            });
-
-            ui.add_space(10.0);
-            ui.label(rich_bold("FOTOS EN TU TELÉFONO", pal.fs(11.0), pal.text_muted));
-            ui.add_space(6.0);
-
-            if self.galeria_rutas.is_empty() {
-                let msg = if self.galeria_acceso_externo {
-                    "No se encontraron imágenes .jpg o .png en DCIM, Pictures ni Download. También puedes copiar una foto en Android/data/com.evan.ejercicios/files/avatars/ y pulsar Reescanear fotos."
-                } else {
-                    "Activa el permiso «Fotos y videos» en Ajustes de Android → Aplicaciones → Fitness Glass → Permisos, o copia una imagen (.jpg/.png) en Android/data/com.evan.ejercicios/files/avatars/ y pulsa Reescanear fotos."
-                };
-                ui.label(rich_reg(msg, pal.fs(11.0), pal.text_muted));
-            } else {
-                let gap = 8.0;
-                let cols = 3_usize;
-                let cell = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(58.0);
-                for chunk in self.galeria_rutas.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for path in chunk {
-                            let (r, resp) = ui.allocate_exact_size(egui::vec2(cell, cell), Sense::click());
-                            if let Some(Some(t)) = self.galeria_tex.get(path) {
-                                ui.painter().image(
-                                    t.id(),
-                                    r,
-                                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                    Color32::WHITE,
-                                );
-                                ui.painter().rect_stroke(
-                                    r,
-                                    Rounding::same(cell * 0.16),
-                                    Stroke::new(1.0, pal.glass_rim_side),
-                                );
-                            } else {
-                                ui.painter().rect_filled(r, Rounding::same(cell * 0.16), pal.glass_surface_subtle);
-                                ui.painter().rect_stroke(r, Rounding::same(cell * 0.16), Stroke::new(1.0, pal.glass_rim_side));
-                                dibujar_icono(ui.painter(), r.center(), 20.0, Icono::Imagen, pal.text_muted);
-                            }
-                            if resp.clicked() {
-                                elegir_foto = Some(path.clone());
-                            }
-                        }
+                        descanso_secs: self.data.ajustes.descanso_default_secs,
                     });
-                    ui.add_space(gap);
-                }
+                out.push((ej.clone(), cfg));
             }
-        });
+        }
+        out
+    }
 
-        if reescanear {
-            self.escanear_galeria();
+    fn preparar_ejercicio_entreno(&mut self) {
+        let items = self.ejercicios_del_dia(self.entreno.dia_idx);
+        if items.is_empty() {
+            self.entreno.modo = EntrenoModo::Ejercicio;
+            self.entreno.corriendo = false;
+            self.entreno.restante = 0.0;
+            self.entreno.total_fase = 0.0;
+            return;
         }
-        if quitar {
-            self.quitar_foto_perfil(perfil_id);
+        if self.entreno.item_idx >= items.len() {
+            self.entreno.item_idx = items.len() - 1;
         }
-        if let Some(ruta) = elegir_foto {
-            self.aplicar_foto_perfil(perfil_id, &ruta);
-        }
-        if cerrar {
-            self.modal_selector_avatar = false;
+        let (ej, cfg) = &items[self.entreno.item_idx];
+        self.entreno.modo = EntrenoModo::Ejercicio;
+        self.entreno.corriendo = false;
+        self.entreno.ultimo_tick = None;
+        if ej.tipo == TipoMedida::TiempoSegs {
+            self.entreno.restante = cfg.valor as f32;
+            self.entreno.total_fase = cfg.valor as f32;
+        } else {
+            self.entreno.restante = 0.0;
+            self.entreno.total_fase = cfg.valor as f32;
         }
     }
 
-    fn vista_bienvenida(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let hoy = self.hoy_idx();
-        let logo_tex = self.logo_tex.clone();
-        let perfiles_snap = self.data.perfiles.clone();
-        let activo_id = self.data.perfil_activo_id;
-        let rutina_hoy = self
-            .perfil_activo()
+    fn registrar_sesion_completa(&mut self) {
+        if self.entreno.guardado_registro {
+            return;
+        }
+        let (_, fecha) = hoy_local(self.data.ajustes.zona_horaria_horas);
+        let p_idx = self.data.perfil_activo_idx();
+        let dia_idx = self.entreno.dia_idx.min(6);
+        let rutina = self.data.perfiles[p_idx]
             .plan_semanal
-            .iter()
-            .find(|d| d.dia_idx == hoy)
-            .cloned();
+            .get(dia_idx)
+            .map(|d| d.nombre_rutina.clone())
+            .unwrap_or_else(|| "Entreno".into());
+        let duracion = self
+            .entreno
+            .inicio_sesion
+            .map(|i| (i.elapsed().as_secs() / 60).max(1) as u32)
+            .unwrap_or(1);
+        let hechos = self.entreno.ejercicios_completados.len().max(1);
+        let reg = RegistroSesion {
+            fecha,
+            dia_nombre: DIAS_LARGO[dia_idx].into(),
+            rutina,
+            ejercicios_hechos: hechos,
+            series_totales: self.entreno.series_hechas_total.max(1),
+            duracion_mins: duracion,
+        };
+        self.data.perfiles[p_idx].historial.insert(0, reg);
+        if self.data.perfiles[p_idx].historial.len() > 60 {
+            self.data.perfiles[p_idx].historial.truncate(60);
+        }
+        self.entreno.guardado_registro = true;
+        self.marcar_cambios(true);
+        self.mostrar_toast("Sesión completada y guardada", false);
+    }
 
-        let mut entrar = false;
-        let mut ir_entreno = false;
-        let mut cambiar_perfil: Option<u32> = None;
+    fn avanzar_serie(&mut self) {
+        let items = self.ejercicios_del_dia(self.entreno.dia_idx);
+        if items.is_empty() {
+            return;
+        }
+        if self.entreno.inicio_sesion.is_none() {
+            self.entreno.inicio_sesion = Some(Instant::now());
+        }
+        let (ej, cfg) = items[self.entreno.item_idx].clone();
+        self.entreno.series_hechas_total += 1;
 
-        ui.add_space(10.0);
-
-        let (logo_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 124.0), Sense::hover());
-        dibujar_logo(ui.painter(), logo_tex.as_ref(), logo_rect.center(), 106.0, pal);
-
-        ui.vertical_centered(|ui| {
-            ui.label(rich_bold("Fitness Glass", pal.fs(28.0), pal.text_primary));
-            ui.add_space(2.0);
-            ui.label(rich_med(
-                "ENTRENAMIENTO PERSONAL",
-                pal.fs(11.0),
-                pal.text_muted,
-            ));
-        });
-
-        ui.add_space(16.0);
-
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 15.0), |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(rich_bold("PERFILES", pal.fs(11.0), pal.text_muted));
-                    ui.label(rich_bold("Selecciona quién entrena", pal.fs(16.0), pal.text_primary));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let bw = ancho_chip(ui, pal, "+ Persona", 94.0);
-                    if boton_cristal(ui, pal, "+ Persona", 32.0, bw, false).clicked() {
-                        self.modal_nueva_persona = !self.modal_nueva_persona;
-                        self.nuevo_nombre_persona.clear();
-                        self.nuevo_avatar_color = self.data.perfiles.len() % 8;
-                    }
-                });
-            });
-            ui.add_space(12.0);
-
-            for p in &perfiles_snap {
-                let es_activo = p.id == activo_id;
-                let tex_p = self.textura_avatar(p.id);
-                let fill = if es_activo {
-                    pal.accent_glow
+        if self.entreno.serie_actual < cfg.series {
+            self.entreno.serie_actual += 1;
+            if self.data.ajustes.auto_descanso {
+                self.entreno.modo = EntrenoModo::Descanso;
+                self.entreno.restante = cfg.descanso_secs as f32;
+                self.entreno.total_fase = cfg.descanso_secs as f32;
+                self.entreno.corriendo = true;
+                self.entreno.ultimo_tick = Some(Instant::now());
+            } else {
+                self.entreno.modo = EntrenoModo::Ejercicio;
+                self.entreno.corriendo = false;
+                self.entreno.restante = if ej.tipo == TipoMedida::TiempoSegs {
+                    cfg.valor as f32
                 } else {
-                    pal.glass_surface_subtle
+                    0.0
                 };
-                let border = if es_activo {
-                    pal.accent_line
+            }
+        } else {
+            if !self.entreno.ejercicios_completados.contains(&ej.id) {
+                self.entreno.ejercicios_completados.push(ej.id);
+            }
+            if self.entreno.item_idx + 1 < items.len() {
+                self.entreno.item_idx += 1;
+                self.entreno.serie_actual = 1;
+                if self.data.ajustes.auto_descanso {
+                    self.entreno.modo = EntrenoModo::Descanso;
+                    self.entreno.restante = cfg.descanso_secs as f32;
+                    self.entreno.total_fase = cfg.descanso_secs as f32;
+                    self.entreno.corriendo = true;
+                    self.entreno.ultimo_tick = Some(Instant::now());
                 } else {
-                    pal.glass_rim_side
-                };
-
-                let resp = egui::Frame::none()
-                    .fill(fill)
-                    .stroke(Stroke::new(if es_activo { 1.3 } else { 1.0 }, border))
-                    .rounding(Rounding::same(14.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let (av_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::hover());
-                            dibujar_avatar_perfil(
-                                ui.painter(),
-                                av_rect.center(),
-                                20.0,
-                                p.avatar_color_idx,
-                                &p.nombre,
-                                tex_p.as_ref(),
-                                pal.es_claro,
-                            );
-
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.label(rich_bold(&p.nombre, pal.fs(16.0), pal.text_primary));
-                                ui.label(rich_reg(
-                                    format!(
-                                        "{} · {} días · {} ejerc.",
-                                        p.objetivo.nombre(),
-                                        p.dias_activos(),
-                                        p.ejercicios_activos()
-                                    ),
-                                    pal.fs(12.0),
-                                    pal.text_secondary,
-                                ));
-                            });
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if es_activo {
-                                        let (cr, _) = ui.allocate_exact_size(
-                                            egui::vec2(24.0, 24.0),
-                                            Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(cr.center(), 12.0, pal.accent);
-                                        dibujar_icono(
-                                            ui.painter(),
-                                            cr.center(),
-                                            13.0,
-                                            Icono::Check,
-                                            pal.on_accent,
-                                        );
-                                    }
-                                },
-                            );
-                        });
-                    })
-                    .response
-                    .interact(Sense::click());
-
-                if resp.clicked() {
-                    cambiar_perfil = Some(p.id);
+                    self.preparar_ejercicio_entreno();
                 }
-                ui.add_space(7.0);
+            } else {
+                self.entreno.modo = EntrenoModo::Completado;
+                self.entreno.corriendo = false;
+                self.entreno.restante = 0.0;
+                self.registrar_sesion_completa();
+            }
+        }
+    }
+
+    fn tick_entreno(&mut self, ctx: &egui::Context) {
+        if !self.entreno.corriendo {
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .entreno
+            .ultimo_tick
+            .map(|p| (now - p).as_secs_f32().clamp(0.0, 0.5))
+            .unwrap_or(0.0);
+        self.entreno.ultimo_tick = Some(now);
+
+        if self.entreno.modo == EntrenoModo::Descanso {
+            self.entreno.restante -= dt;
+            if self.entreno.restante <= 0.0 {
+                self.preparar_ejercicio_entreno();
+                self.mostrar_toast("Descanso listo. Siguiente serie", false);
+            }
+        } else if self.entreno.modo == EntrenoModo::Ejercicio {
+            let items = self.ejercicios_del_dia(self.entreno.dia_idx);
+            if let Some((ej, _)) = items.get(self.entreno.item_idx) {
+                if ej.tipo == TipoMedida::TiempoSegs {
+                    self.entreno.restante -= dt;
+                    if self.entreno.restante <= 0.0 {
+                        self.avanzar_serie();
+                    }
+                }
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+
+    fn render_dock(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let m_bot = self.data.ajustes.margen_inferior;
+        let w_total = ui.available_width();
+        let side_pad = 12.0;
+        let dock_w = (w_total - side_pad * 2.0).max(200.0);
+        let dock_h = 62.0;
+
+        ui.add_space(4.0);
+        let (outer, _) = ui.allocate_exact_size(egui::vec2(w_total, dock_h), Sense::hover());
+        let dock_rect = Rect::from_center_size(
+            egui::pos2(outer.center().x, outer.center().y),
+            egui::vec2(dock_w, dock_h),
+        );
+        let painter = ui.painter();
+        let r = Rounding::same(26.0);
+
+        painter.rect_filled(
+            dock_rect.translate(egui::vec2(0.0, 3.0)),
+            r,
+            pal.glass_shadow_deep,
+        );
+        painter.rect_filled(dock_rect, r, pal.dock_fill);
+        painter.rect_stroke(dock_rect, r, Stroke::new(1.0, pal.glass_rim_top));
+
+        let items: [(Tab, &str, Icono); 5] = [
+            (Tab::Inicio, "Inicio", Icono::Inicio),
+            (Tab::Dias, "Días", Icono::Dias),
+            (Tab::Ejercicios, "Ejerc.", Icono::Ejercicios),
+            (Tab::Entreno, "Entreno", Icono::Entreno),
+            (Tab::Ajustes, "Ajustes", Icono::Ajustes),
+        ];
+        let seg_w = dock_rect.width() / 5.0;
+
+        for (i, (tab_id, lbl, ico)) in items.iter().enumerate() {
+            let x0 = dock_rect.left() + seg_w * i as f32;
+            let seg_rect = Rect::from_min_max(
+                egui::pos2(x0, dock_rect.top()),
+                egui::pos2(x0 + seg_w, dock_rect.bottom()),
+            );
+            let resp = ui.interact(seg_rect, egui::Id::new(("dock_tab", i)), Sense::click());
+            let activo = self.tab == *tab_id;
+
+            if activo {
+                let pill_r = seg_rect.shrink2(egui::vec2(5.0, 6.0));
+                painter.rect_filled(
+                    pill_r,
+                    Rounding::same(20.0),
+                    Color32::from_rgba_unmultiplied(
+                        pal.accent.r(),
+                        pal.accent.g(),
+                        pal.accent.b(),
+                        if pal.es_claro { 34 } else { 42 },
+                    ),
+                );
+                let dot_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 19.0);
+                painter.circle_filled(dot_c, 13.0, pal.accent);
+                theme::dibujar_icono(painter, dot_c, 16.0, *ico, pal.on_accent);
+                painter.text(
+                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 14.0)),
+                    Align2::CENTER_CENTER,
+                    *lbl,
+                    theme::font_bold(pal.fs(11.0)),
+                    pal.accent,
+                );
+            } else {
+                let ico_c = egui::pos2(seg_rect.center().x, seg_rect.top() + 22.0);
+                theme::dibujar_icono(painter, ico_c, 19.0, *ico, pal.text_secondary);
+                painter.text(
+                    theme::snap_pos(painter, egui::pos2(seg_rect.center().x, seg_rect.bottom() - 14.0)),
+                    Align2::CENTER_CENTER,
+                    *lbl,
+                    theme::font_reg(pal.fs(11.0)),
+                    pal.text_muted,
+                );
             }
 
-            if self.modal_nueva_persona {
-                self.render_form_nueva_persona(ui, pal);
+            if resp.clicked() {
+                self.tab = *tab_id;
+                self.teclado_target = None;
+                self.confirm_borrar_perfil = false;
             }
+        }
+
+        ui.add_space((m_bot + 10.0).max(10.0));
+    }
+
+    fn render_inicio(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette) {
+        let (hoy_idx, hoy_fecha) = hoy_local(self.data.ajustes.zona_horaria_horas);
+        let p_idx = self.data.perfil_activo_idx();
+        let perfil_id = self.data.perfiles[p_idx].id;
+        let perfil_nombre = self.data.perfiles[p_idx].nombre.clone();
+        let perfil_color = self.data.perfiles[p_idx].avatar_color_idx;
+        let tiene_nombre = self.data.perfiles[p_idx].tiene_nombre_personalizado();
+        let tex_avatar = self.obtener_textura_avatar(ctx, perfil_id);
+
+        // Encabezado estilo Rustify
+        ui.horizontal(|ui| {
+            let (av_rect, av_resp) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::click());
+            theme::dibujar_avatar_perfil(
+                ui.painter(),
+                av_rect.center(),
+                24.0,
+                perfil_color,
+                &perfil_nombre,
+                tex_avatar.as_ref(),
+                pal.es_claro,
+            );
+            // Pequeño indicador de editar foto
+            let cam_c = egui::pos2(av_rect.right() - 8.0, av_rect.bottom() - 8.0);
+            ui.painter().circle_filled(cam_c, 9.0, pal.accent);
+            theme::dibujar_icono(ui.painter(), cam_c, 10.0, Icono::Imagen, pal.on_accent);
+            if av_resp.clicked() {
+                self.abrir_galeria_perfil(perfil_id);
+            }
+
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let saludo = if tiene_nombre {
+                    format!("Hola, {perfil_nombre}")
+                } else {
+                    "Fitness Glass".into()
+                };
+                ui.label(theme::rich_bold(saludo, pal.fs(21.0), pal.text_primary));
+                ui.label(theme::rich_reg(
+                    format!("{} · {}", DIAS_LARGO[hoy_idx], hoy_fecha),
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
+            });
         });
 
         ui.add_space(12.0);
 
-        glass_card_hero(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.label(rich_bold(
-                format!("SESIÓN DE HOY · {}", DIAS_LARGO[hoy].to_uppercase()),
-                pal.fs(11.0),
-                pal.accent,
-            ));
-            ui.add_space(4.0);
-            if let Some(pd) = &rutina_hoy {
-                let titulo = if pd.activo {
-                    pd.nombre_rutina.as_str()
-                } else {
-                    "Día de recuperación"
-                };
-                ui.label(rich_bold(titulo, pal.fs(20.0), pal.text_primary));
-                let sub = if pd.activo {
-                    format!(
-                        "{} ejercicios asignados · ~{} min estimados",
-                        pd.ejercicio_ids.len(),
-                        pd.ejercicio_ids.len() * 6
-                    )
-                } else {
-                    "Disponible entrenamiento libre desde el panel".into()
-                };
-                ui.label(rich_reg(sub, pal.fs(12.0), pal.text_secondary));
-            }
-        });
-
-        ui.add_space(16.0);
-
-        let w = ui.available_width();
-        if boton_cristal(ui, pal, "Entrar al panel", 48.0, w, true).clicked() {
-            entrar = true;
-        }
-        ui.add_space(8.0);
-        if boton_cristal(ui, pal, "Ir directo a entrenar hoy", 42.0, w, false).clicked() {
-            ir_entreno = true;
-        }
-
-        if let Some(id) = cambiar_perfil {
-            self.data.perfil_activo_id = id;
-            self.dia_seleccionado = hoy;
-            self.modo_entreno_dia = Some(hoy);
-            self.entreno_ej_idx = 0;
-            self.preparar_tiempo_ejercicio_actual();
-            self.marcar_sucio();
-        }
-        if entrar {
-            self.ir_a(Pantalla::Inicio);
-        }
-        if ir_entreno {
-            self.modo_entreno_dia = Some(hoy);
-            self.entreno_ej_idx = 0;
-            self.preparar_tiempo_ejercicio_actual();
-            self.ir_a(Pantalla::Entreno);
-        }
-    }
-
-    fn render_form_nueva_persona(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        ui.add_space(8.0);
-        glass_card(ui, pal, 16.0, egui::vec2(12.0, 12.0), |ui| {
-            ui.label(rich_bold("Nuevo perfil", pal.fs(14.0), pal.accent));
-            ui.add_space(6.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.nuevo_nombre_persona)
-                    .font(font_reg(pal.fs(14.0)))
-                    .hint_text("Nombre (ej. Sofía, Alex...)")
-                    .desired_width(ui.available_width())
-                    .margin(egui::Margin::symmetric(10.0, 8.0)),
-            );
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for chip in ["Evan", "Sofía", "Alex", "Invitado"] {
-                    let bw = ancho_chip(ui, pal, chip, 68.0);
-                    if boton_cristal(ui, pal, chip, 28.0, bw, false).clicked() {
-                        self.nuevo_nombre_persona = chip.into();
-                    }
-                }
-            });
-
-            ui.add_space(8.0);
-            ui.label(rich_bold("COLOR DE AVATAR", pal.fs(11.0), pal.text_muted));
-            ui.add_space(4.0);
-            Self::render_selector_colores_avatar(ui, pal, &mut self.nuevo_avatar_color);
-
-            ui.add_space(8.0);
-            ui.label(rich_bold("OBJETIVO", pal.fs(11.0), pal.text_muted));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for obj in ObjetivoPersona::todos() {
-                    let bw = ancho_chip(ui, pal, obj.nombre(), 76.0);
-                    if boton_cristal(
-                        ui,
-                        pal,
-                        obj.nombre(),
-                        30.0,
-                        bw,
-                        self.nuevo_objetivo == obj,
-                    )
+        // Selector de perfiles en cápsulas estilo filtros Rustify
+        let perfiles_snap: Vec<(u32, String)> = self
+            .data
+            .perfiles
+            .iter()
+            .map(|p| (p.id, p.nombre.clone()))
+            .collect();
+        let mut nuevo_activo: Option<u32> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            for (pid, pnom) in &perfiles_snap {
+                let w = ancho_pill(ui, pnom, pal.fs(12.0), 14.0, 62.0);
+                if theme::boton_pill(ui, pal, pnom, 32.0, w, *pid == self.data.perfil_activo_id)
                     .clicked()
-                    {
-                        self.nuevo_objetivo = obj;
-                    }
+                {
+                    nuevo_activo = Some(*pid);
                 }
-            });
-
-            ui.add_space(6.0);
-            ui.label(rich_bold("NIVEL", pal.fs(11.0), pal.text_muted));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for nv in NivelPersona::todos() {
-                    let bw = ancho_chip(ui, pal, nv.nombre(), 84.0);
-                    if boton_cristal(ui, pal, nv.nombre(), 30.0, bw, self.nuevo_nivel == nv)
-                        .clicked()
-                    {
-                        self.nuevo_nivel = nv;
-                    }
-                }
-            });
-
-            ui.add_space(10.0);
-            let half = (ui.available_width() - 8.0) * 0.5;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "Cancelar", 36.0, half, false).clicked() {
-                    self.modal_nueva_persona = false;
-                }
-                if boton_cristal(ui, pal, "Guardar perfil", 36.0, half, true).clicked() {
-                    let nombre = self.nuevo_nombre_persona.trim();
-                    if !nombre.is_empty() {
-                        let id = self.data.siguiente_perfil_id;
-                        self.data.siguiente_perfil_id += 1;
-                        let p = data::crear_perfil_nuevo(
-                            id,
-                            nombre.to_string(),
-                            self.nuevo_objetivo,
-                            self.nuevo_nivel,
-                            self.nuevo_avatar_color,
-                            &self.data.catalogo,
-                            self.data.ajustes.descanso_default_secs,
-                        );
-                        self.data.perfiles.push(p);
-                        self.data.perfil_activo_id = id;
-                        self.modal_nueva_persona = false;
-                        self.nuevo_nombre_persona.clear();
-                        self.marcar_sucio();
-                        self.notificar("Perfil creado");
-                    }
-                }
-            });
-        });
-    }
-
-    fn vista_inicio(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let hoy = self.hoy_idx();
-        let saludo = storage::saludo_por_hora(self.data.ajustes.zona_horaria_horas);
-        let perfil = self.perfil_activo().clone();
-        let tex_activo = self.textura_avatar(perfil.id);
-        let dias_activos = perfil.dias_activos();
-        let ejs_activos = perfil.ejercicios_activos();
-        let total_sesiones = perfil.historial.len();
-        let total_series = perfil.total_series_historial();
-        let total_mins = perfil.total_minutos_historial();
-        let plan_hoy = perfil.plan_semanal.iter().find(|p| p.dia_idx == hoy).cloned();
-
-        let mut go_bienvenida = false;
-        let mut go_avatar = false;
-        let mut go_entreno: Option<Option<usize>> = None;
-        let mut tap_dia: Option<usize> = None;
-
-        ui.horizontal(|ui| {
-            let (av, av_resp) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::click());
-            dibujar_avatar_perfil(
-                ui.painter(),
-                av.center(),
-                22.0,
-                perfil.avatar_color_idx,
-                &perfil.nombre,
-                tex_activo.as_ref(),
-                pal.es_claro,
-            );
-            if av_resp.clicked() {
-                go_avatar = true;
             }
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.label(rich_med(
-                    format!("{saludo},"),
-                    pal.fs(12.0),
-                    pal.text_secondary,
-                ));
-                ui.label(rich_bold(&perfil.nombre, pal.fs(24.0), pal.text_primary));
-                ui.label(rich_reg(
-                    format!(
-                        "{} · {} · {}",
-                        DIAS_LARGO[hoy],
-                        perfil.objetivo.nombre(),
-                        perfil.nivel.nombre()
-                    ),
-                    pal.fs(11.0),
-                    pal.text_muted,
-                ));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let bw = ancho_chip(ui, pal, "Perfiles", 78.0);
-                if boton_cristal(ui, pal, "Perfiles", 32.0, bw, false).clicked() {
-                    go_bienvenida = true;
-                }
-            });
+            let wp = ancho_pill(ui, "+ Perfil", pal.fs(12.0), 13.0, 74.0);
+            if theme::boton_pill(ui, pal, "+ Perfil", 32.0, wp, false).clicked() {
+                self.tab = Tab::Ajustes;
+                self.mostrar_form_nuevo_perfil = true;
+            }
         });
+        if let Some(pid) = nuevo_activo {
+            self.data.perfil_activo_id = pid;
+            self.entreno = EntrenoState::new(hoy_idx);
+            self.preparar_ejercicio_entreno();
+            self.marcar_cambios(true);
+        }
 
         ui.add_space(14.0);
 
-        glass_card_hero(ui, pal, 20.0, egui::vec2(16.0, 16.0), |ui| {
-            let activo_hoy = plan_hoy.as_ref().map(|p| p.activo).unwrap_or(false);
-            badge_pill(
-                ui,
-                pal,
-                if activo_hoy { "DÍA ACTIVO" } else { "DESCANSO" },
-                if activo_hoy { pal.accent } else { pal.text_secondary },
-                pal.accent_glow,
-            );
-            ui.add_space(8.0);
-            let titulo = plan_hoy
-                .as_ref()
-                .map(|p| {
-                    if p.activo {
-                        p.nombre_rutina.as_str()
+        // Tarjeta hero de entrenamiento de hoy
+        let p_idx = self.data.perfil_activo_idx();
+        let plan_hoy = self.data.perfiles[p_idx].plan_semanal[hoy_idx].clone();
+        let items_hoy = self.ejercicios_del_dia(hoy_idx);
+        let series_hoy: u32 = items_hoy.iter().map(|(_, c)| c.series).sum();
+
+        theme::glass_card_hero(ui, pal, 20.0, egui::vec2(16.0, 16.0), |ui| {
+            ui.horizontal(|ui| {
+                theme::badge_pill(
+                    ui,
+                    pal,
+                    if plan_hoy.activo { "HOY" } else { "DESCANSO" },
+                    if plan_hoy.activo {
+                        pal.accent
                     } else {
-                        "Recuperación y movilidad"
-                    }
-                })
-                .unwrap_or("Sin plan");
-            ui.label(rich_bold(titulo, pal.fs(24.0), pal.text_primary));
-            let cant_ej = plan_hoy.as_ref().map(|p| p.ejercicio_ids.len()).unwrap_or(0);
-            ui.label(rich_reg(
-                if cant_ej > 0 {
-                    format!("{cant_ej} ejercicios asignados · ~{} min", cant_ej * 6)
+                        pal.text_secondary
+                    },
+                    Color32::from_rgba_unmultiplied(
+                        pal.accent.r(),
+                        pal.accent.g(),
+                        pal.accent.b(),
+                        if plan_hoy.activo { 30 } else { 14 },
+                    ),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_reg(
+                        format!(
+                            "{} ejerc. · {} series",
+                            items_hoy.len(),
+                            series_hoy
+                        ),
+                        pal.fs(12.0),
+                        pal.text_secondary,
+                    ));
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(theme::rich_bold(
+                if plan_hoy.activo {
+                    plan_hoy.nombre_rutina.clone()
                 } else {
-                    "Configura tus días o inicia una sesión libre".into()
+                    "Día de recuperación".into()
                 },
-                pal.fs(12.0),
-                pal.text_secondary,
+                pal.fs(22.0),
+                pal.text_primary,
             ));
-            ui.add_space(14.0);
-            let w = ui.available_width();
-            if boton_cristal(ui, pal, "Iniciar entrenamiento", 46.0, w, true).clicked() {
-                go_entreno = Some(if cant_ej > 0 { Some(hoy) } else { None });
+            ui.add_space(4.0);
+            if plan_hoy.activo && !items_hoy.is_empty() {
+                let preview: String = items_hoy
+                    .iter()
+                    .take(3)
+                    .map(|(e, _)| e.nombre.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                ui.label(theme::rich_reg(preview, pal.fs(12.0), pal.text_secondary));
+                ui.add_space(12.0);
+                let bw = ui.available_width();
+                if theme::boton_cristal(ui, pal, "Entrenar hoy", 44.0, bw, true).clicked() {
+                    self.dia_sel_entreno = hoy_idx;
+                    self.entreno = EntrenoState::new(hoy_idx);
+                    self.preparar_ejercicio_entreno();
+                    self.tab = Tab::Entreno;
+                }
+            } else {
+                ui.label(theme::rich_reg(
+                    "Estira, camina suave o ajusta tu semana cuando quieras.",
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
+                ui.add_space(12.0);
+                let bw = ui.available_width();
+                if theme::boton_cristal(ui, pal, "Organizar semana", 42.0, bw, false).clicked() {
+                    self.dia_sel_dias = hoy_idx;
+                    self.tab = Tab::Dias;
+                }
             }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
-        let gap = 10.0;
-        let card_w = (ui.available_width() - gap) * 0.5;
-        for fila in [
-            [
-                (format!("{dias_activos}/7"), "DÍAS / SEMANA", pal.accent),
-                (format!("{ejs_activos}"), "EJERC. ACTIVOS", pal.accent_soft),
-            ],
-            [
-                (format!("{total_sesiones}"), "SESIONES", pal.success),
-                (format!("{total_series}"), "SERIES TOTALES", pal.warning),
-            ],
-        ] {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (val, lbl, col) in fila {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(card_w, 72.0),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            ui.set_width(card_w);
-                            glass_card(ui, pal, 16.0, egui::vec2(14.0, 12.0), |ui| {
-                                ui.label(rich_bold(val, pal.fs(24.0), col));
-                                ui.add_space(2.0);
-                                ui.label(rich_med(lbl, pal.fs(11.0), pal.text_muted));
-                            });
-                        },
-                    );
-                }
-            });
-            ui.add_space(gap);
-        }
+        // 3 tarjetas compactas de estadísticas
+        let p = &self.data.perfiles[p_idx];
+        let stats = [
+            ("Sesiones", p.historial.len().to_string()),
+            ("Series", p.total_series_historial().to_string()),
+            ("Minutos", p.total_minutos_historial().to_string()),
+        ];
+        let gap = 8.0;
+        let card_w = ((ui.available_width() - gap * 2.0) / 3.0).max(80.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (lbl, val) in stats {
+                ui.allocate_ui(egui::vec2(card_w, 68.0), |ui| {
+                    theme::glass_card(ui, pal, 16.0, egui::vec2(10.0, 12.0), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(theme::rich_bold(val, pal.fs(20.0), pal.text_primary));
+                            ui.label(theme::rich_reg(lbl, pal.fs(11.0), pal.text_secondary));
+                        });
+                    });
+                });
+            }
+        });
 
-        glass_card(ui, pal, 20.0, egui::vec2(14.0, 14.0), |ui| {
+        ui.add_space(12.0);
+
+        // Resumen semanal (cápsulas)
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
             ui.horizontal(|ui| {
-                ui.label(rich_bold("PLAN SEMANAL", pal.fs(11.0), pal.text_muted));
+                ui.label(theme::rich_bold("Tu semana", pal.fs(15.0), pal.text_primary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(rich_reg("Toca un día para editar", pal.fs(11.0), pal.text_muted));
+                    ui.label(theme::rich_reg(
+                        format!("{} días activos", self.data.perfiles[p_idx].dias_activos()),
+                        pal.fs(12.0),
+                        pal.text_secondary,
+                    ));
                 });
             });
             ui.add_space(10.0);
-            let w = ui.available_width();
-            let pw = ((w - 5.0 * 6.0) / 7.0).max(24.0);
+            let gap = 6.0;
+            let pw = ((ui.available_width() - gap * 6.0) / 7.0).max(32.0);
+            let mut ir_a_dia = None;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = gap;
                 for d in 0..7 {
-                    let activo = perfil
-                        .plan_semanal
-                        .iter()
-                        .find(|p| p.dia_idx == d)
-                        .map(|p| p.activo)
-                        .unwrap_or(false);
-                    let es_hoy = d == hoy;
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(pw, 56.0), Sense::click());
-                    let fill = if es_hoy {
-                        pal.accent_glow
-                    } else if activo {
-                        pal.glass_fill_elevated
-                    } else {
-                        pal.glass_surface_subtle
-                    };
-                    let stroke = if es_hoy {
-                        Stroke::new(1.3, pal.accent)
-                    } else {
-                        Stroke::new(1.0, pal.glass_rim_side)
-                    };
-                    ui.painter().rect_filled(r, Rounding::same(12.0), fill);
-                    ui.painter().rect_stroke(r, Rounding::same(12.0), stroke);
-                    ui.painter().text(
-                        snap_pos(ui.painter(), egui::pos2(r.center().x, r.top() + 20.0)),
-                        egui::Align2::CENTER_CENTER,
-                        DIAS_CORTO[d],
-                        font_bold(pal.fs(14.0)),
-                        if activo || es_hoy {
-                            pal.text_primary
-                        } else {
-                            pal.text_muted
-                        },
-                    );
-                    let dot_col = if activo {
-                        pal.accent
-                    } else {
-                        Color32::from_rgba_unmultiplied(128, 140, 160, 72)
-                    };
-                    ui.painter()
-                        .circle_filled(egui::pos2(r.center().x, r.bottom() - 14.0), 3.3, dot_col);
+                    let act = self.data.perfiles[p_idx].plan_semanal[d].activo;
+                    let es_hoy = d == hoy_idx;
+                    let resp = theme::boton_pill(ui, pal, DIAS_CORTO[d], 36.0, pw, es_hoy);
+                    if act && !es_hoy {
+                        let dot = egui::pos2(resp.rect.center().x, resp.rect.bottom() - 5.0);
+                        ui.painter().circle_filled(dot, 2.3, pal.accent);
+                    }
                     if resp.clicked() {
-                        tap_dia = Some(d);
+                        ir_a_dia = Some(d);
                     }
                 }
             });
+            if let Some(d) = ir_a_dia {
+                self.dia_sel_dias = d;
+                self.tab = Tab::Dias;
+            }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(rich_bold("HISTORIAL RECIENTE", pal.fs(11.0), pal.text_muted));
-                if total_mins > 0 {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(rich_med(
-                            format!("{total_mins} min acumulados"),
-                            pal.fs(11.0),
-                            pal.accent,
-                        ));
-                    });
-                }
-            });
+        // Historial reciente
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold(
+                "Sesiones recientes",
+                pal.fs(15.0),
+                pal.text_primary,
+            ));
             ui.add_space(8.0);
-            if perfil.historial.is_empty() {
-                ui.label(rich_reg(
-                    "Aún no registras sesiones. Termina tu primer entrenamiento para verlo aquí.",
+            let hist = &self.data.perfiles[p_idx].historial;
+            if hist.is_empty() {
+                ui.label(theme::rich_reg(
+                    "Cuando termines tu primer entrenamiento aparecerá aquí.",
                     pal.fs(12.0),
                     pal.text_muted,
                 ));
             } else {
-                for (ri, reg) in perfil.historial.iter().take(4).enumerate() {
-                    if ri > 0 {
-                        let y = ui.cursor().top();
-                        let x0 = ui.available_rect_before_wrap().left();
-                        let x1 = ui.available_rect_before_wrap().right();
-                        ui.painter().line_segment(
-                            [egui::pos2(x0, y), egui::pos2(x1, y)],
-                            Stroke::new(0.8, pal.glass_rim_bottom),
-                        );
-                        ui.add_space(6.0);
-                    }
+                for reg in hist.iter().take(5) {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(rich_bold(
-                                format!("{} · {}", reg.dia_nombre, reg.rutina),
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(theme::rich_bold(
+                                reg.rutina.clone(),
                                 pal.fs(14.0),
                                 pal.text_primary,
                             ));
-                            ui.label(rich_reg(
-                                format!(
-                                    "{} · {} series · {} min",
-                                    reg.fecha, reg.series_totales, reg.duracion_mins
-                                ),
+                            ui.label(theme::rich_reg(
+                                format!("{} · {}", reg.dia_nombre, reg.fecha),
                                 pal.fs(11.0),
-                                pal.text_secondary,
+                                pal.text_muted,
                             ));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(
-                                ui,
-                                pal,
-                                &format!("{} ej.", reg.ejercicios_hechos),
-                                pal.success,
-                                Color32::from_rgba_unmultiplied(
-                                    pal.success.r(),
-                                    pal.success.g(),
-                                    pal.success.b(),
-                                    26,
-                                ),
-                            );
+                            ui.label(theme::rich_bold(
+                                format!("{} ser · {}m", reg.series_totales, reg.duracion_mins),
+                                pal.fs(12.0),
+                                pal.accent,
+                            ));
                         });
                     });
-                    ui.add_space(5.0);
+                    ui.add_space(6.0);
                 }
             }
         });
-
-        if go_bienvenida {
-            self.ir_a(Pantalla::Bienvenida);
-        }
-        if go_avatar {
-            self.ir_a(Pantalla::Ajustes);
-            self.modal_selector_avatar = true;
-            self.escanear_galeria();
-        }
-        if let Some(modo) = go_entreno {
-            self.modo_entreno_dia = modo;
-            self.entreno_ej_idx = 0;
-            self.preparar_tiempo_ejercicio_actual();
-            self.ir_a(Pantalla::Entreno);
-        }
-        if let Some(d) = tap_dia {
-            self.dia_seleccionado = d;
-            self.ir_a(Pantalla::Dias);
-        }
     }
 
-    fn vista_dias(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let perfil_nombre = self.perfil_activo().nombre.clone();
-        ui.label(rich_bold("PLANIFICACIÓN", pal.fs(11.0), pal.text_muted));
-        ui.label(rich_bold("Días de entrenamiento", pal.fs(24.0), pal.text_primary));
-        ui.label(rich_reg(
-            format!("Agenda semanal personalizada de {perfil_nombre}"),
+    fn render_dias(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        ui.label(theme::rich_bold("Plan semanal", pal.fs(22.0), pal.text_primary));
+        ui.label(theme::rich_reg(
+            "Elige qué días entrenas y arma tu rutina.",
             pal.fs(12.0),
             pal.text_secondary,
         ));
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        glass_card(ui, pal, 18.0, egui::vec2(14.0, 12.0), |ui| {
-            ui.label(rich_bold("PLANTILLAS RÁPIDAS", pal.fs(11.0), pal.text_muted));
-            ui.add_space(8.0);
-            let mut aplicar = None;
-            let hw = (ui.available_width() - 8.0) * 0.5;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "3 días Full Body", 34.0, hw, false).clicked() {
-                    aplicar = Some(0);
-                }
-                if boton_cristal(ui, pal, "4 días Torso/Pierna", 34.0, hw, false).clicked() {
-                    aplicar = Some(1);
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "5 días PPL", 34.0, hw, false).clicked() {
-                    aplicar = Some(2);
-                }
-                if boton_cristal(ui, pal, "6 días En casa", 34.0, hw, false).clicked() {
-                    aplicar = Some(3);
-                }
-            });
-            if let Some(pl) = aplicar {
-                let idx = self.data.perfil_activo_idx();
-                data::aplicar_plantilla_semanal(&mut self.data.perfiles[idx], pl);
-                self.marcar_sucio();
-                self.notificar("Plantilla semanal aplicada");
-            }
-        });
-
-        ui.add_space(12.0);
-
-        let d_sel = self.dia_seleccionado;
-        let idx = self.data.perfil_activo_idx();
-        let w = ui.available_width();
-        let pw = ((w - 5.0 * 6.0) / 7.0).max(24.0);
-        let mut nuevo_dia = d_sel;
+        let gap = 6.0;
+        let pw = ((ui.available_width() - gap * 6.0) / 7.0).max(32.0);
+        let p_idx = self.data.perfil_activo_idx();
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = gap;
             for d in 0..7 {
-                let activo = self.data.perfiles[idx]
-                    .plan_semanal
-                    .iter()
-                    .find(|p| p.dia_idx == d)
-                    .map(|p| p.activo)
-                    .unwrap_or(false);
-                let sel = d == d_sel;
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(pw, 56.0), Sense::click());
-                let fill = if sel {
-                    pal.accent
-                } else if activo {
-                    pal.glass_fill_elevated
-                } else {
-                    pal.glass_surface_subtle
-                };
-                let stroke = Stroke::new(
-                    if sel { 1.3 } else { 1.0 },
-                    if sel { pal.accent } else { pal.glass_rim_side },
-                );
-                ui.painter().rect_filled(r, Rounding::same(12.0), fill);
-                ui.painter().rect_stroke(r, Rounding::same(12.0), stroke);
-                ui.painter().text(
-                    snap_pos(ui.painter(), egui::pos2(r.center().x, r.top() + 20.0)),
-                    egui::Align2::CENTER_CENTER,
-                    DIAS_CORTO[d],
-                    font_bold(pal.fs(14.0)),
-                    if sel { pal.on_accent } else { pal.text_primary },
-                );
-                let dot_col = if sel {
-                    pal.on_accent
-                } else if activo {
-                    pal.accent
-                } else {
-                    pal.text_muted
-                };
-                ui.painter()
-                    .circle_filled(egui::pos2(r.center().x, r.bottom() - 14.0), 3.3, dot_col);
+                let sel = d == self.dia_sel_dias;
+                let act = self.data.perfiles[p_idx].plan_semanal[d].activo;
+                let resp = theme::boton_pill(ui, pal, DIAS_CORTO[d], 38.0, pw, sel);
+                if act && !sel {
+                    ui.painter().circle_filled(
+                        egui::pos2(resp.rect.center().x, resp.rect.bottom() - 5.0),
+                        2.3,
+                        pal.accent,
+                    );
+                }
                 if resp.clicked() {
-                    nuevo_dia = d;
+                    self.dia_sel_dias = d;
+                    self.teclado_target = None;
                 }
             }
         });
-        self.dia_seleccionado = nuevo_dia;
 
         ui.add_space(12.0);
 
-        let d_cur = self.dia_seleccionado;
-        let catalogo_snap: Vec<Ejercicio> = self.data.catalogo.clone();
-        let activos_info: Vec<(u32, u32, u32)> = self.data.perfiles[idx]
-            .ejercicios
-            .iter()
-            .filter(|c| c.activo)
-            .map(|c| (c.ejercicio_id, c.series, c.valor))
-            .collect();
-
+        let d = self.dia_sel_dias;
         let mut changed = false;
-        let mut ir_a_entrenar = false;
+        let mut abrir_teclado = false;
+        let mut quitar_id: Option<u32> = None;
+        let mut mover: Option<(usize, isize)> = None;
+        let mut agregar_id: Option<u32> = None;
 
-        if let Some(pd) = self.data.perfiles[idx]
-            .plan_semanal
-            .iter_mut()
-            .find(|p| p.dia_idx == d_cur)
-        {
-            glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(rich_bold(DIAS_LARGO[d_cur], pal.fs(20.0), pal.text_primary));
-                        ui.label(rich_med(
-                            if pd.activo {
-                                "Entrenamiento activo"
-                            } else {
-                                "Día de descanso"
-                            },
-                            pal.fs(12.0),
-                            if pd.activo { pal.accent } else { pal.text_muted },
-                        ));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if switch_cristal(ui, pal, &mut pd.activo, anim).changed() {
-                            changed = true;
-                            if pd.activo && pd.nombre_rutina == "Descanso" {
-                                pd.nombre_rutina = "Rutina personalizada".into();
-                            }
+        let animar = self.data.ajustes.animaciones_fluidas;
+        let catalogo = self.data.catalogo.clone();
+
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            let p_idx = self.data.perfil_activo_idx();
+            let dia_mut = &mut self.data.perfiles[p_idx].plan_semanal[d];
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_bold(DIAS_LARGO[d], pal.fs(18.0), pal.text_primary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::switch_cristal(ui, pal, &mut dia_mut.activo, animar).changed() {
+                        if dia_mut.activo && dia_mut.nombre_rutina == "Descanso" {
+                            dia_mut.nombre_rutina = "Mi rutina".into();
                         }
-                    });
+                        changed = true;
+                    }
+                    ui.label(theme::rich_reg(
+                        if dia_mut.activo { "Activo" } else { "Descanso" },
+                        pal.fs(12.0),
+                        pal.text_secondary,
+                    ));
+                });
+            });
+
+            if dia_mut.activo {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let tw = (ui.available_width() - 86.0).max(120.0);
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut dia_mut.nombre_rutina)
+                                .desired_width(tw)
+                                .font(theme::font_reg(pal.fs(14.0)))
+                                .hint_text("Nombre de la rutina"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if theme::boton_pill(
+                        ui,
+                        pal,
+                        "Teclado",
+                        34.0,
+                        78.0,
+                        self.teclado_target == Some(TecladoTarget::RutinaDia(d)),
+                    )
+                    .clicked()
+                    {
+                        abrir_teclado = true;
+                    }
                 });
 
-                if pd.activo {
-                    ui.add_space(10.0);
-                    ui.label(rich_bold("ENFOQUE", pal.fs(11.0), pal.text_muted));
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                        for nombre in [
-                            "Full Body",
-                            "Torso",
-                            "Pierna",
-                            "Pecho/Brazos",
-                            "Espalda",
-                            "Core/Cardio",
-                        ] {
-                            let sel = pd.nombre_rutina == nombre;
-                            let bw = ancho_chip(ui, pal, nombre, 76.0);
-                            if boton_cristal(ui, pal, nombre, 30.0, bw, sel).clicked() {
-                                pd.nombre_rutina = nombre.into();
-                                changed = true;
-                            }
-                        }
-                    });
+                ui.add_space(12.0);
+                ui.label(theme::rich_bold(
+                    format!("Ejercicios del día ({})", dia_mut.ejercicio_ids.len()),
+                    pal.fs(14.0),
+                    pal.text_primary,
+                ));
+                ui.add_space(6.0);
 
-                    ui.add_space(12.0);
-                    ui.label(rich_bold(
-                        format!("EJERCICIOS ({})", pd.ejercicio_ids.len()),
-                        pal.fs(11.0),
-                        pal.text_muted,
-                    ));
-                    ui.add_space(6.0);
-
-                    for ej in &catalogo_snap {
-                        let Some(&(_, series, valor)) =
-                            activos_info.iter().find(|(id, _, _)| *id == ej.id)
-                        else {
-                            continue;
-                        };
-                        let incluido = pd.ejercicio_ids.contains(&ej.id);
-                        let row_col = if incluido {
-                            pal.accent_glow
-                        } else {
-                            pal.glass_surface_subtle
-                        };
-                        let resp = egui::Frame::none()
-                            .fill(row_col)
-                            .stroke(Stroke::new(
-                                if incluido { 1.2 } else { 1.0 },
-                                if incluido {
-                                    pal.accent_line
-                                } else {
-                                    pal.glass_rim_side
-                                },
-                            ))
-                            .rounding(Rounding::same(13.0))
-                            .inner_margin(egui::Margin::symmetric(12.0, 9.0))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.label(rich_bold(
-                                            &ej.nombre,
-                                            pal.fs(14.0),
-                                            pal.text_primary,
-                                        ));
-                                        let u = if ej.tipo == TipoMedida::Repeticiones {
-                                            "reps"
-                                        } else {
-                                            "seg"
-                                        };
-                                        ui.label(rich_reg(
-                                            format!(
-                                                "{} · {series}x{valor} {u}",
-                                                ej.categoria.nombre()
-                                            ),
-                                            pal.fs(11.0),
-                                            pal.text_secondary,
-                                        ));
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let (cr, _) = ui.allocate_exact_size(
-                                                egui::vec2(22.0, 22.0),
-                                                Sense::hover(),
-                                            );
-                                            if incluido {
-                                                ui.painter()
-                                                    .circle_filled(cr.center(), 11.0, pal.accent);
-                                                dibujar_icono(
-                                                    ui.painter(),
-                                                    cr.center(),
-                                                    13.0,
-                                                    Icono::Check,
-                                                    pal.on_accent,
-                                                );
-                                            } else {
-                                                ui.painter().circle_stroke(
-                                                    cr.center(),
-                                                    10.0,
-                                                    Stroke::new(1.1, pal.text_muted),
-                                                );
-                                            }
-                                        },
-                                    );
-                                });
-                            })
-                            .response
-                            .interact(Sense::click());
-
-                        if resp.clicked() {
-                            if incluido {
-                                pd.ejercicio_ids.retain(|id| *id != ej.id);
-                            } else {
-                                pd.ejercicio_ids.push(ej.id);
-                            }
-                            changed = true;
-                        }
-                        ui.add_space(5.0);
-                    }
-
-                    ui.add_space(8.0);
-                    let w_btn = ui.available_width();
-                    if boton_cristal(ui, pal, "Entrenar este día", 44.0, w_btn, true).clicked() {
-                        ir_a_entrenar = true;
-                    }
-                } else {
-                    ui.add_space(6.0);
-                    ui.label(rich_reg(
-                        "Activa el interruptor superior para asignar una rutina a este día.",
+                if dia_mut.ejercicio_ids.is_empty() {
+                    ui.label(theme::rich_reg(
+                        "Agrega ejercicios abajo para armar este día.",
                         pal.fs(12.0),
                         pal.text_muted,
                     ));
+                } else {
+                    let ids = dia_mut.ejercicio_ids.clone();
+                    for (pos, eid) in ids.iter().enumerate() {
+                        let nom = catalogo
+                            .iter()
+                            .find(|e| e.id == *eid)
+                            .map(|e| e.nombre.as_str())
+                            .unwrap_or("Ejercicio");
+                        ui.horizontal(|ui| {
+                            ui.label(theme::rich_reg(
+                                format!("{}. {}", pos + 1, nom),
+                                pal.fs(13.0),
+                                pal.text_primary,
+                            ));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if theme::boton_peligro(ui, pal, "X", 28.0, 30.0, false).clicked() {
+                                    quitar_id = Some(*eid);
+                                }
+                                if pos + 1 < ids.len()
+                                    && theme::boton_pill(ui, pal, "↓", 28.0, 30.0, false).clicked()
+                                {
+                                    mover = Some((pos, 1));
+                                }
+                                if pos > 0
+                                    && theme::boton_pill(ui, pal, "↑", 28.0, 30.0, false).clicked()
+                                {
+                                    mover = Some((pos, -1));
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                    }
                 }
-            });
+            }
+        });
+
+        let p_idx = self.data.perfil_activo_idx();
+        if let Some(qid) = quitar_id {
+            self.data.perfiles[p_idx].plan_semanal[d]
+                .ejercicio_ids
+                .retain(|x| *x != qid);
+            changed = true;
+        }
+        if let Some((pos, delta)) = mover {
+            let list = &mut self.data.perfiles[p_idx].plan_semanal[d].ejercicio_ids;
+            let dst = (pos as isize + delta).clamp(0, list.len().saturating_sub(1) as isize) as usize;
+            list.swap(pos, dst);
+            changed = true;
+        }
+        if abrir_teclado {
+            self.teclado_target = if self.teclado_target == Some(TecladoTarget::RutinaDia(d)) {
+                None
+            } else {
+                Some(TecladoTarget::RutinaDia(d))
+            };
         }
 
-        if changed {
-            self.marcar_sucio();
+        if self.data.perfiles[p_idx].plan_semanal[d].activo {
+            ui.add_space(10.0);
+            theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+                ui.label(theme::rich_bold(
+                    "Añadir ejercicios",
+                    pal.fs(14.0),
+                    pal.text_primary,
+                ));
+                ui.add_space(6.0);
+                let ya_estan = self.data.perfiles[p_idx].plan_semanal[d]
+                    .ejercicio_ids
+                    .clone();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for ej in &catalogo {
+                        if ya_estan.contains(&ej.id) {
+                            continue;
+                        }
+                        let w = ancho_pill(ui, &format!("+ {}", ej.nombre), pal.fs(11.0), 10.0, 64.0);
+                        if theme::boton_pill(ui, pal, &format!("+ {}", ej.nombre), 30.0, w, false)
+                            .clicked()
+                        {
+                            agregar_id = Some(ej.id);
+                        }
+                    }
+                });
+            });
         }
-        if ir_a_entrenar {
-            self.modo_entreno_dia = Some(d_cur);
-            self.entreno_ej_idx = 0;
-            self.preparar_tiempo_ejercicio_actual();
-            self.ir_a(Pantalla::Entreno);
+        if let Some(aid) = agregar_id {
+            let p_idx = self.data.perfil_activo_idx();
+            self.data.perfiles[p_idx].plan_semanal[d]
+                .ejercicio_ids
+                .push(aid);
+            if let Some(c) = self.data.perfiles[p_idx]
+                .ejercicios
+                .iter_mut()
+                .find(|c| c.ejercicio_id == aid)
+            {
+                c.activo = true;
+            }
+            changed = true;
+        }
+
+        ui.add_space(12.0);
+
+        // Plantillas rápidas
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold(
+                "Plantillas rápidas",
+                pal.fs(15.0),
+                pal.text_primary,
+            ));
+            ui.add_space(8.0);
+            let nombres = [
+                (0usize, "Full Body · 3 días"),
+                (1, "Torso/Pierna · 4 días"),
+                (2, "Push/Pull/Legs · 5 días"),
+                (3, "Activo en casa · 6 días"),
+            ];
+            let bw = ((ui.available_width() - 8.0) / 2.0).max(120.0);
+            for chunk in nombres.chunks(2) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (idx, lbl) in chunk {
+                        if theme::boton_cristal(ui, pal, lbl, 38.0, bw, false).clicked() {
+                            let p_idx = self.data.perfil_activo_idx();
+                            data::aplicar_plantilla_semanal(&mut self.data.perfiles[p_idx], *idx);
+                            changed = true;
+                            self.mostrar_toast(format!("Plantilla aplicada: {lbl}"), false);
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
+
+        if changed {
+            self.marcar_cambios(false);
         }
     }
 
-    fn vista_ejercicios(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let p_nombre = self.perfil_activo().nombre.clone();
-        let total_act = self.perfil_activo().ejercicios_activos();
+    fn render_ejercicios(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let mut changed = false;
+        let mut borrar_custom: Option<u32> = None;
+
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(rich_bold("CATÁLOGO", pal.fs(11.0), pal.text_muted));
-                ui.label(rich_bold("Ejercicios", pal.fs(24.0), pal.text_primary));
-                ui.label(rich_reg(
-                    format!("{total_act} activos para {p_nombre}"),
+                ui.label(theme::rich_bold("Ejercicios", pal.fs(22.0), pal.text_primary));
+                let p_idx = self.data.perfil_activo_idx();
+                ui.label(theme::rich_reg(
+                    format!(
+                        "{} activos de {}",
+                        self.data.perfiles[p_idx].ejercicios_activos(),
+                        self.data.catalogo.len()
+                    ),
                     pal.fs(12.0),
                     pal.text_secondary,
                 ));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let bw = ancho_chip(ui, pal, "+ Crear", 84.0);
-                if boton_cristal(ui, pal, "+ Crear", 34.0, bw, true).clicked() {
-                    self.modal_nuevo_ejercicio = !self.modal_nuevo_ejercicio;
-                    self.nuevo_ej_nombre.clear();
+                if theme::boton_cristal(
+                    ui,
+                    pal,
+                    if self.mostrar_form_nuevo_ej {
+                        "Cerrar"
+                    } else {
+                        "+ Nuevo"
+                    },
+                    36.0,
+                    92.0,
+                    !self.mostrar_form_nuevo_ej,
+                )
+                .clicked()
+                {
+                    self.mostrar_form_nuevo_ej = !self.mostrar_form_nuevo_ej;
+                    self.teclado_target = None;
                 }
             });
         });
 
         ui.add_space(10.0);
 
-        if self.modal_nuevo_ejercicio {
-            glass_card(ui, pal, 18.0, egui::vec2(14.0, 12.0), |ui| {
-                ui.label(rich_bold("Nuevo ejercicio propio", pal.fs(14.0), pal.accent));
-                ui.add_space(6.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.nuevo_ej_nombre)
-                        .font(font_reg(pal.fs(14.0)))
-                        .hint_text("Nombre (ej. Prensa, Remo barra...)")
-                        .desired_width(ui.available_width())
-                        .margin(egui::Margin::symmetric(10.0, 8.0)),
-                );
-
+        if self.mostrar_form_nuevo_ej {
+            theme::glass_card_hero(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+                ui.label(theme::rich_bold(
+                    "Nuevo ejercicio propio",
+                    pal.fs(15.0),
+                    pal.text_primary,
+                ));
                 ui.add_space(8.0);
-                ui.label(rich_bold("CATEGORÍA", pal.fs(11.0), pal.text_muted));
-                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let tw = (ui.available_width() - 86.0).max(120.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.nuevo_ej_nombre)
+                            .desired_width(tw)
+                            .font(theme::font_reg(pal.fs(14.0)))
+                            .hint_text("Nombre (ej. Fondos en barra)"),
+                    );
+                    if theme::boton_pill(
+                        ui,
+                        pal,
+                        "Teclado",
+                        34.0,
+                        78.0,
+                        self.teclado_target == Some(TecladoTarget::NuevoEjNombre),
+                    )
+                    .clicked()
+                    {
+                        self.teclado_target =
+                            if self.teclado_target == Some(TecladoTarget::NuevoEjNombre) {
+                                None
+                            } else {
+                                Some(TecladoTarget::NuevoEjNombre)
+                            };
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let tw = (ui.available_width() - 86.0).max(120.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.nuevo_ej_desc)
+                            .desired_width(tw)
+                            .font(theme::font_reg(pal.fs(13.0)))
+                            .hint_text("Descripción corta (opcional)"),
+                    );
+                    if theme::boton_pill(
+                        ui,
+                        pal,
+                        "Teclado",
+                        34.0,
+                        78.0,
+                        self.teclado_target == Some(TecladoTarget::NuevoEjDesc),
+                    )
+                    .clicked()
+                    {
+                        self.teclado_target =
+                            if self.teclado_target == Some(TecladoTarget::NuevoEjDesc) {
+                                None
+                            } else {
+                                Some(TecladoTarget::NuevoEjDesc)
+                            };
+                    }
+                });
+                ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    for cat in CategoriaEjercicio::todos() {
-                        let bw = ancho_chip(ui, pal, cat.nombre(), 68.0);
-                        if boton_cristal(
-                            ui,
-                            pal,
-                            cat.nombre(),
-                            28.0,
-                            bw,
-                            self.nuevo_ej_cat == cat,
-                        )
-                        .clicked()
+                    for c in CategoriaEjercicio::todos() {
+                        let w = ancho_pill(ui, c.nombre(), pal.fs(11.0), 10.0, 56.0);
+                        if theme::boton_pill(ui, pal, c.nombre(), 30.0, w, self.nuevo_ej_cat == c)
+                            .clicked()
                         {
-                            self.nuevo_ej_cat = cat;
+                            self.nuevo_ej_cat = c;
                         }
                     }
                 });
                 ui.add_space(6.0);
-                ui.label(rich_bold("MEDICIÓN", pal.fs(11.0), pal.text_muted));
-                ui.add_space(4.0);
-                let hw = (ui.available_width() - 8.0) * 0.5;
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if boton_cristal(
+                    if theme::boton_pill(
                         ui,
                         pal,
                         "Repeticiones",
-                        32.0,
-                        hw,
+                        30.0,
+                        108.0,
                         self.nuevo_ej_tipo == TipoMedida::Repeticiones,
                     )
                     .clicked()
                     {
                         self.nuevo_ej_tipo = TipoMedida::Repeticiones;
                     }
-                    if boton_cristal(
+                    if theme::boton_pill(
                         ui,
                         pal,
                         "Tiempo (seg)",
-                        32.0,
-                        hw,
+                        30.0,
+                        108.0,
                         self.nuevo_ej_tipo == TipoMedida::TiempoSegs,
                     )
                     .clicked()
@@ -1662,465 +1485,500 @@ impl FitnessGlassApp {
                         self.nuevo_ej_tipo = TipoMedida::TiempoSegs;
                     }
                 });
-                ui.add_space(10.0);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if boton_cristal(ui, pal, "Cancelar", 36.0, hw, false).clicked() {
-                        self.modal_nuevo_ejercicio = false;
-                    }
-                    if boton_cristal(ui, pal, "Añadir", 36.0, hw, true).clicked() {
-                        let nombre = self.nuevo_ej_nombre.trim();
-                        if !nombre.is_empty() {
-                            let id = self.data.siguiente_ejercicio_id;
-                            self.data.siguiente_ejercicio_id += 1;
-                            self.data.catalogo.push(Ejercicio {
-                                id,
-                                nombre: nombre.into(),
-                                categoria: self.nuevo_ej_cat,
-                                tipo: self.nuevo_ej_tipo,
-                                dificultad: "Propia".into(),
-                                descripcion: "Ejercicio personalizado".into(),
-                                personalizado: true,
-                            });
-                            let desc_def = self.data.ajustes.descanso_default_secs;
-                            let activo_idx = self.data.perfil_activo_idx();
-                            for (pi, p) in self.data.perfiles.iter_mut().enumerate() {
-                                p.ejercicios.push(models::ConfigEjercicio {
-                                    ejercicio_id: id,
-                                    activo: pi == activo_idx,
-                                    series: 3,
-                                    valor: if self.nuevo_ej_tipo == TipoMedida::Repeticiones {
-                                        12
-                                    } else {
-                                        45
-                                    },
-                                    descanso_secs: desc_def,
-                                });
-                            }
-                            self.modal_nuevo_ejercicio = false;
-                            self.nuevo_ej_nombre.clear();
-                            self.marcar_sucio();
-                            self.notificar("Ejercicio añadido");
+                    for (i, d_lbl) in ["Fácil", "Media", "Alta"].iter().enumerate() {
+                        if theme::boton_pill(ui, pal, d_lbl, 30.0, 66.0, self.nuevo_ej_dif == i)
+                            .clicked()
+                        {
+                            self.nuevo_ej_dif = i;
                         }
                     }
                 });
+                ui.add_space(10.0);
+                let bw = ui.available_width();
+                if theme::boton_cristal(ui, pal, "Agregar al catálogo", 40.0, bw, true).clicked() {
+                    let nom = self.nuevo_ej_nombre.trim().to_owned();
+                    if nom.is_empty() {
+                        self.mostrar_toast("Escribe un nombre para el ejercicio.", true);
+                    } else {
+                        let id = self.data.siguiente_ejercicio_id;
+                        self.data.siguiente_ejercicio_id += 1;
+                        let dif = ["Fácil", "Media", "Alta"][self.nuevo_ej_dif.min(2)].to_owned();
+                        let desc = if self.nuevo_ej_desc.trim().is_empty() {
+                            "Ejercicio personalizado".into()
+                        } else {
+                            self.nuevo_ej_desc.trim().to_owned()
+                        };
+                        let tipo = self.nuevo_ej_tipo;
+                        self.data.catalogo.push(Ejercicio {
+                            id,
+                            nombre: nom,
+                            categoria: self.nuevo_ej_cat,
+                            tipo,
+                            dificultad: dif,
+                            descripcion: desc,
+                            personalizado: true,
+                        });
+                        let desc_def = self.data.ajustes.descanso_default_secs;
+                        for p in &mut self.data.perfiles {
+                            p.ejercicios.push(ConfigEjercicio {
+                                ejercicio_id: id,
+                                activo: true,
+                                series: 3,
+                                valor: match tipo {
+                                    TipoMedida::Repeticiones => 12,
+                                    TipoMedida::TiempoSegs => 45,
+                                },
+                                descanso_secs: desc_def,
+                            });
+                        }
+                        self.nuevo_ej_nombre.clear();
+                        self.nuevo_ej_desc.clear();
+                        self.mostrar_form_nuevo_ej = false;
+                        self.teclado_target = None;
+                        changed = true;
+                        self.mostrar_toast("Ejercicio añadido", false);
+                    }
+                }
             });
             ui.add_space(10.0);
         }
 
+        // Filtros por categoría en estilo Rustify (blanco activo / humo inactivo)
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            let bw_all = ancho_chip(ui, pal, "Todos", 64.0);
-            if boton_cristal(ui, pal, "Todos", 29.0, bw_all, self.filtro_cat.is_none()).clicked() {
+            let wt = ancho_pill(ui, "Todos", pal.fs(12.0), 12.0, 60.0);
+            if theme::boton_pill(ui, pal, "Todos", 32.0, wt, self.filtro_cat.is_none()).clicked() {
                 self.filtro_cat = None;
             }
-            for cat in CategoriaEjercicio::todos() {
-                let bw = ancho_chip(ui, pal, cat.nombre(), 68.0);
-                if boton_cristal(ui, pal, cat.nombre(), 29.0, bw, self.filtro_cat == Some(cat))
+            for c in CategoriaEjercicio::todos() {
+                let wc = ancho_pill(ui, c.nombre(), pal.fs(12.0), 12.0, 58.0);
+                if theme::boton_pill(ui, pal, c.nombre(), 32.0, wc, self.filtro_cat == Some(c))
                     .clicked()
                 {
-                    self.filtro_cat = Some(cat);
+                    self.filtro_cat = Some(c);
                 }
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(rich_med(
-                "Mostrar solo mis activos",
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                switch_cristal(ui, pal, &mut self.solo_activos, anim);
-            });
-        });
-        ui.add_space(10.0);
-
-        let idx = self.data.perfil_activo_idx();
-        let catalogo_snap: Vec<Ejercicio> = self.data.catalogo.clone();
-        let mut changed = false;
-        let mut borrar_custom_id: Option<u32> = None;
-
-        for ej in catalogo_snap {
-            if let Some(cat) = self.filtro_cat {
-                if ej.categoria != cat {
-                    continue;
-                }
-            }
-            let Some(cfg) = self.data.perfiles[idx]
-                .ejercicios
-                .iter_mut()
-                .find(|c| c.ejercicio_id == ej.id)
-            else {
-                continue;
-            };
-            if self.solo_activos && !cfg.activo {
-                continue;
-            }
-            let expandido = self.ej_expandido == Some(ej.id);
-            let exp_t = if anim {
-                ui.ctx()
-                    .animate_bool_with_time(egui::Id::new(("ej_acc", ej.id)), expandido, 0.20)
-            } else if expandido {
-                1.0
-            } else {
-                0.0
-            };
-
-            glass_card(ui, pal, 16.0, egui::vec2(14.0, 11.0), |ui| {
-                ui.horizontal(|ui| {
-                    let text_area = ui.vertical(|ui| {
-                        ui.label(rich_bold(&ej.nombre, pal.fs(14.0), pal.text_primary));
-                        let unidad = match ej.tipo {
-                            TipoMedida::Repeticiones => "reps",
-                            TipoMedida::TiempoSegs => "seg",
-                        };
-                        ui.label(rich_reg(
-                            format!(
-                                "{} · {}x{} {} · desc {}s",
-                                ej.categoria.nombre(),
-                                cfg.series,
-                                cfg.valor,
-                                unidad,
-                                cfg.descanso_secs
-                            ),
-                            pal.fs(11.0),
-                            pal.text_secondary,
-                        ));
-                    });
-                    let click_info = ui.interact(
-                        text_area.response.rect,
-                        ui.id().with(("exp", ej.id)),
-                        Sense::click(),
-                    );
-                    if click_info.clicked() {
-                        self.ej_expandido = if expandido { None } else { Some(ej.id) };
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if switch_cristal(ui, pal, &mut cfg.activo, anim).changed() {
-                            changed = true;
-                        }
-                        let (ch_rect, ch_resp) =
-                            ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-                        dibujar_icono(
-                            ui.painter(),
-                            ch_rect.center(),
-                            13.0,
-                            Icono::ChevronDown,
-                            if expandido {
-                                pal.accent
-                            } else {
-                                pal.text_muted
-                            },
-                        );
-                        if ch_resp.clicked() {
-                            self.ej_expandido = if expandido { None } else { Some(ej.id) };
-                        }
-                    });
-                });
-
-                if exp_t > 0.05 {
-                    ui.add_space(6.0 * exp_t);
-                    let r_div = ui.available_rect_before_wrap();
-                    let mid_x = r_div.center().x;
-                    let half_w = (r_div.width() * 0.5) * exp_t;
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(mid_x - half_w, r_div.top()),
-                            egui::pos2(mid_x + half_w, r_div.top()),
-                        ],
-                        Stroke::new(0.8, pal.accent_line),
-                    );
-                    ui.add_space(6.0 * exp_t);
-
-                    if exp_t > 0.35 {
-                        ui.label(rich_reg(&ej.descripcion, pal.fs(12.0), pal.text_muted));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(rich_med("Series:", pal.fs(12.0), pal.text_secondary));
-                            if boton_cristal(ui, pal, "-", 28.0, 36.0, false).clicked()
-                                && cfg.series > 1
-                            {
-                                cfg.series -= 1;
-                                changed = true;
-                            }
-                            ui.label(rich_bold(
-                                format!("{}", cfg.series),
-                                pal.fs(14.0),
-                                pal.text_primary,
-                            ));
-                            if boton_cristal(ui, pal, "+", 28.0, 36.0, false).clicked()
-                                && cfg.series < 20
-                            {
-                                cfg.series += 1;
-                                changed = true;
-                            }
-                        });
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            let lbl = if ej.tipo == TipoMedida::Repeticiones {
-                                "Reps:"
-                            } else {
-                                "Segs:"
-                            };
-                            let step = if ej.tipo == TipoMedida::Repeticiones {
-                                1
-                            } else {
-                                5
-                            };
-                            ui.label(rich_med(lbl, pal.fs(12.0), pal.text_secondary));
-                            if boton_cristal(ui, pal, "-", 28.0, 36.0, false).clicked()
-                                && cfg.valor > step
-                            {
-                                cfg.valor -= step;
-                                changed = true;
-                            }
-                            ui.label(rich_bold(
-                                format!("{}", cfg.valor),
-                                pal.fs(14.0),
-                                pal.text_primary,
-                            ));
-                            if boton_cristal(ui, pal, "+", 28.0, 36.0, false).clicked()
-                                && cfg.valor < 600
-                            {
-                                cfg.valor += step;
-                                changed = true;
-                            }
-                        });
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            ui.label(rich_med("Descanso:", pal.fs(12.0), pal.text_secondary));
-                            if boton_cristal(ui, pal, "-", 28.0, 36.0, false).clicked()
-                                && cfg.descanso_secs > 15
-                            {
-                                cfg.descanso_secs -= 5;
-                                changed = true;
-                            }
-                            ui.label(rich_bold(
-                                format!("{}s", cfg.descanso_secs),
-                                pal.fs(14.0),
-                                pal.text_primary,
-                            ));
-                            if boton_cristal(ui, pal, "+", 28.0, 36.0, false).clicked()
-                                && cfg.descanso_secs < 300
-                            {
-                                cfg.descanso_secs += 5;
-                                changed = true;
-                            }
-                        });
-                        if ej.personalizado {
-                            ui.add_space(8.0);
-                            let conf = self.confirmar_borrar_ej == Some(ej.id);
-                            let txt = if conf {
-                                "Confirmar eliminar"
-                            } else {
-                                "Eliminar ejercicio"
-                            };
-                            let bw = ancho_chip(ui, pal, txt, 148.0);
-                            if boton_peligro(ui, pal, txt, 32.0, bw, conf).clicked() {
-                                if conf {
-                                    borrar_custom_id = Some(ej.id);
-                                    self.confirmar_borrar_ej = None;
-                                } else {
-                                    self.confirmar_borrar_ej = Some(ej.id);
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-            ui.add_space(7.0);
-        }
-
-        if let Some(del_id) = borrar_custom_id {
-            self.data.catalogo.retain(|e| e.id != del_id);
-            for p in &mut self.data.perfiles {
-                p.ejercicios.retain(|c| c.ejercicio_id != del_id);
-                for d in &mut p.plan_semanal {
-                    d.ejercicio_ids.retain(|id| *id != del_id);
-                }
-            }
-            self.ej_expandido = None;
-            self.marcar_sucio();
-            self.notificar("Ejercicio eliminado");
-        }
-        if changed {
-            self.marcar_sucio();
-        }
-    }
-
-    fn vista_entreno(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let time = ui.ctx().input(|i| i.time);
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let hoy = self.hoy_idx();
-        let cola = self.cola_entreno_ids();
-        if self.entreno_ej_idx >= cola.len() && !cola.is_empty() {
-            self.entreno_ej_idx = 0;
-        }
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let hoy_sel = self.modo_entreno_dia == Some(hoy);
-            let libre_sel = self.modo_entreno_dia.is_none();
-            let hw = (ui.available_width() - 8.0) * 0.5;
-            if boton_cristal(ui, pal, "Rutina de hoy", 36.0, hw, hoy_sel).clicked() {
-                self.modo_entreno_dia = Some(hoy);
-                self.entreno_ej_idx = 0;
-                self.series_hechas_ej = 0;
-                self.preparar_tiempo_ejercicio_actual();
-            }
-            if boton_cristal(ui, pal, "Todos mis activos", 36.0, hw, libre_sel).clicked() {
-                self.modo_entreno_dia = None;
-                self.entreno_ej_idx = 0;
-                self.series_hechas_ej = 0;
-                self.preparar_tiempo_ejercicio_actual();
             }
         });
 
         ui.add_space(12.0);
 
-        if cola.is_empty() {
-            glass_card(ui, pal, 20.0, egui::vec2(18.0, 24.0), |ui| {
+        let animar = self.data.ajustes.animaciones_fluidas;
+        let p_idx = self.data.perfil_activo_idx();
+        let cat_lista: Vec<Ejercicio> = self
+            .data
+            .catalogo
+            .iter()
+            .filter(|e| self.filtro_cat.map_or(true, |c| e.categoria == c))
+            .cloned()
+            .collect();
+
+        for ej in cat_lista {
+            if let Some(cfg) = self.data.perfiles[p_idx]
+                .ejercicios
+                .iter_mut()
+                .find(|c| c.ejercicio_id == ej.id)
+            {
+                theme::glass_card(ui, pal, 16.0, egui::vec2(14.0, 12.0), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal(|ui| {
+                                ui.label(theme::rich_bold(
+                                    ej.nombre.clone(),
+                                    pal.fs(15.0),
+                                    pal.text_primary,
+                                ));
+                                theme::badge_pill(
+                                    ui,
+                                    pal,
+                                    &ej.dificultad,
+                                    pal.text_secondary,
+                                    pal.pill_idle_bg,
+                                );
+                            });
+                            ui.label(theme::rich_reg(
+                                ej.descripcion.clone(),
+                                pal.fs(12.0),
+                                pal.text_muted,
+                            ));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::switch_cristal(ui, pal, &mut cfg.activo, animar).changed() {
+                                changed = true;
+                            }
+                        });
+                    });
+
+                    if cfg.activo {
+                        ui.add_space(10.0);
+                        let unidad = if ej.tipo == TipoMedida::Repeticiones {
+                            "reps"
+                        } else {
+                            "seg"
+                        };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            // Series
+                            ui.label(theme::rich_reg("Series", pal.fs(11.0), pal.text_secondary));
+                            if theme::boton_pill(ui, pal, "-", 28.0, 28.0, false).clicked() {
+                                cfg.series = cfg.series.saturating_sub(1).max(1);
+                                changed = true;
+                            }
+                            ui.label(theme::rich_bold(
+                                format!("{}", cfg.series),
+                                pal.fs(13.0),
+                                pal.text_primary,
+                            ));
+                            if theme::boton_pill(ui, pal, "+", 28.0, 28.0, false).clicked() {
+                                cfg.series = (cfg.series + 1).min(20);
+                                changed = true;
+                            }
+                            ui.add_space(6.0);
+                            // Reps/Seg
+                            ui.label(theme::rich_reg(unidad, pal.fs(11.0), pal.text_secondary));
+                            if theme::boton_pill(ui, pal, "-", 28.0, 28.0, false).clicked() {
+                                let step = if ej.tipo == TipoMedida::TiempoSegs {
+                                    5
+                                } else {
+                                    1
+                                };
+                                cfg.valor = cfg.valor.saturating_sub(step).max(1);
+                                changed = true;
+                            }
+                            ui.label(theme::rich_bold(
+                                format!("{}", cfg.valor),
+                                pal.fs(13.0),
+                                pal.text_primary,
+                            ));
+                            if theme::boton_pill(ui, pal, "+", 28.0, 28.0, false).clicked() {
+                                let step = if ej.tipo == TipoMedida::TiempoSegs {
+                                    5
+                                } else {
+                                    1
+                                };
+                                cfg.valor = (cfg.valor + step).min(600);
+                                changed = true;
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(theme::rich_reg("Descanso", pal.fs(11.0), pal.text_secondary));
+                            if theme::boton_pill(ui, pal, "-", 26.0, 28.0, false).clicked() {
+                                cfg.descanso_secs = cfg.descanso_secs.saturating_sub(5).max(10);
+                                changed = true;
+                            }
+                            ui.label(theme::rich_bold(
+                                format!("{}s", cfg.descanso_secs),
+                                pal.fs(12.0),
+                                pal.accent,
+                            ));
+                            if theme::boton_pill(ui, pal, "+", 26.0, 28.0, false).clicked() {
+                                cfg.descanso_secs = (cfg.descanso_secs + 5).min(300);
+                                changed = true;
+                            }
+                            if ej.personalizado {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if theme::boton_peligro(ui, pal, "Borrar", 26.0, 62.0, false)
+                                            .clicked()
+                                        {
+                                            borrar_custom = Some(ej.id);
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        }
+
+        if let Some(bid) = borrar_custom {
+            self.data.catalogo.retain(|e| e.id != bid);
+            for p in &mut self.data.perfiles {
+                p.ejercicios.retain(|c| c.ejercicio_id != bid);
+                for d in &mut p.plan_semanal {
+                    d.ejercicio_ids.retain(|id| *id != bid);
+                }
+            }
+            changed = true;
+            self.mostrar_toast("Ejercicio eliminado", false);
+        }
+
+        if changed {
+            self.marcar_cambios(false);
+        }
+    }
+
+    fn render_entreno(&mut self, ui: &mut egui::Ui, pal: &Palette, time: f64) {
+        ui.label(theme::rich_bold("Entrenamiento", pal.fs(22.0), pal.text_primary));
+        ui.add_space(8.0);
+
+        let gap = 6.0;
+        let pw = ((ui.available_width() - gap * 6.0) / 7.0).max(32.0);
+        let p_idx = self.data.perfil_activo_idx();
+        let mut cambiar_dia = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for d in 0..7 {
+                let sel = d == self.dia_sel_entreno;
+                let act = self.data.perfiles[p_idx].plan_semanal[d].activo;
+                let resp = theme::boton_pill(ui, pal, DIAS_CORTO[d], 34.0, pw, sel);
+                if act && !sel {
+                    ui.painter().circle_filled(
+                        egui::pos2(resp.rect.center().x, resp.rect.bottom() - 5.0),
+                        2.3,
+                        pal.accent,
+                    );
+                }
+                if resp.clicked() {
+                    cambiar_dia = Some(d);
+                }
+            }
+        });
+        if let Some(d) = cambiar_dia {
+            self.dia_sel_entreno = d;
+            self.entreno = EntrenoState::new(d);
+            self.preparar_ejercicio_entreno();
+        }
+
+        ui.add_space(12.0);
+
+        let items = self.ejercicios_del_dia(self.entreno.dia_idx);
+        let rutina_nom = self.data.perfiles[p_idx].plan_semanal[self.entreno.dia_idx]
+            .nombre_rutina
+            .clone();
+
+        if items.is_empty() {
+            theme::glass_card(ui, pal, 20.0, egui::vec2(18.0, 22.0), |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label(rich_bold("Sin ejercicios activos", pal.fs(16.0), pal.text_primary));
+                    ui.label(theme::rich_bold(
+                        format!("{}: Descanso", DIAS_LARGO[self.entreno.dia_idx]),
+                        pal.fs(18.0),
+                        pal.text_primary,
+                    ));
                     ui.add_space(6.0);
-                    ui.label(rich_reg(
-                        "Activa ejercicios en la pestaña Días o Ejercicios.",
-                        pal.fs(12.0),
+                    ui.label(theme::rich_reg(
+                        "No hay ejercicios asignados para este día.",
+                        pal.fs(13.0),
                         pal.text_secondary,
                     ));
+                    ui.add_space(12.0);
+                    if theme::boton_cristal(ui, pal, "Configurar este día", 40.0, 190.0, true)
+                        .clicked()
+                    {
+                        self.dia_sel_dias = self.entreno.dia_idx;
+                        self.tab = Tab::Dias;
+                    }
                 });
             });
             return;
         }
 
-        let ej_id = cola[self.entreno_ej_idx];
-        let ej_opt = self.data.buscar_ejercicio(ej_id).cloned();
-        let cfg_opt = self
-            .perfil_activo()
-            .ejercicios
-            .iter()
-            .find(|c| c.ejercicio_id == ej_id)
-            .cloned();
+        if self.entreno.modo == EntrenoModo::Completado {
+            theme::glass_card_hero(ui, pal, 22.0, egui::vec2(18.0, 24.0), |ui| {
+                ui.vertical_centered(|ui| {
+                    theme::badge_pill(
+                        ui,
+                        pal,
+                        "COMPLETADO",
+                        pal.success,
+                        Color32::from_rgba_unmultiplied(pal.success.r(), pal.success.g(), pal.success.b(), 30),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(theme::rich_bold(
+                        rutina_nom.clone(),
+                        pal.fs(22.0),
+                        pal.text_primary,
+                    ));
+                    ui.add_space(4.0);
+                    ui.label(theme::rich_reg(
+                        format!(
+                            "{} series completadas · guardado en tu historial",
+                            self.entreno.series_hechas_total
+                        ),
+                        pal.fs(13.0),
+                        pal.text_secondary,
+                    ));
+                    ui.add_space(14.0);
+                    if theme::boton_cristal(ui, pal, "Reiniciar rutina", 42.0, 180.0, true).clicked()
+                    {
+                        self.entreno = EntrenoState::new(self.dia_sel_entreno);
+                        self.preparar_ejercicio_entreno();
+                    }
+                });
+            });
+            return;
+        }
 
-        let (ej_nombre, ej_meta_txt) = match (&ej_opt, &cfg_opt) {
-            (Some(ej), Some(cfg)) => {
-                let u = if ej.tipo == TipoMedida::Repeticiones {
-                    "reps"
-                } else {
-                    "seg"
-                };
-                (
-                    ej.nombre.clone(),
-                    format!(
-                        "{} · Serie {}/{} · {} {}",
-                        ej.categoria.nombre(),
-                        (self.series_hechas_ej + 1).min(cfg.series),
-                        cfg.series,
-                        cfg.valor,
-                        u
-                    ),
-                )
-            }
-            _ => ("Ejercicio".into(), String::new()),
-        };
+        let cur_idx = self.entreno.item_idx.min(items.len() - 1);
+        let (ej, cfg) = items[cur_idx].clone();
 
-        glass_card_hero(ui, pal, 22.0, egui::vec2(16.0, 18.0), |ui| {
+        theme::glass_card(ui, pal, 22.0, egui::vec2(14.0, 18.0), |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(rich_bold(ej_nombre, pal.fs(20.0), pal.text_primary));
+                ui.label(theme::rich_reg(
+                    format!("{} · {}/{}", rutina_nom, cur_idx + 1, items.len()),
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
                 ui.add_space(2.0);
-                ui.label(rich_med(ej_meta_txt, pal.fs(12.0), pal.text_secondary));
-                ui.add_space(10.0);
+                ui.label(theme::rich_bold(
+                    if self.entreno.modo == EntrenoModo::Descanso {
+                        "Descanso".into()
+                    } else {
+                        ej.nombre.clone()
+                    },
+                    pal.fs(20.0),
+                    pal.text_primary,
+                ));
+                ui.label(theme::rich_reg(
+                    format!("Serie {} de {}", self.entreno.serie_actual, cfg.series),
+                    pal.fs(13.0),
+                    pal.accent,
+                ));
+                ui.add_space(8.0);
 
-                let total_f = self.duracion_actual.as_secs_f32().max(1.0);
-                let rest_f = self.restante.as_secs_f32();
-                let progreso = (rest_f / total_f).clamp(0.0, 1.0);
-                let segs_t = self.restante.as_secs();
-                let mm = segs_t / 60;
-                let ss = segs_t % 60;
-                let tiempo_txt = format!("{mm:02}:{ss:02}");
-                let etiqueta = if self.es_descanso {
-                    "DESCANSO"
-                } else if self.restante.is_zero() {
-                    "COMPLETADO"
-                } else {
-                    "EN CURSO"
-                };
-                let color_arco = if self.es_descanso {
-                    pal.success
-                } else if segs_t <= 5 && self.corriendo {
-                    pal.warning
-                } else {
-                    pal.accent
+                let (progreso, tiempo_txt, etq, col) = match self.entreno.modo {
+                    EntrenoModo::Descanso => {
+                        let p = if self.entreno.total_fase > 0.0 {
+                            (self.entreno.restante / self.entreno.total_fase).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        (
+                            p,
+                            formato_mm_ss(self.entreno.restante),
+                            "DESCANSO",
+                            pal.warning,
+                        )
+                    }
+                    _ => {
+                        if ej.tipo == TipoMedida::TiempoSegs {
+                            let p = if self.entreno.total_fase > 0.0 {
+                                (self.entreno.restante / self.entreno.total_fase).clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            };
+                            (
+                                p,
+                                formato_mm_ss(self.entreno.restante),
+                                "SEGUNDOS",
+                                pal.accent,
+                            )
+                        } else {
+                            let p = self.entreno.serie_actual as f32 / cfg.series.max(1) as f32;
+                            (p, format!("{}", cfg.valor), "REPETICIONES", pal.accent)
+                        }
+                    }
                 };
 
-                let size_ring = ui.available_width().min(220.0);
-                anillo_temporizador(
+                let ring_sz = (ui.available_width() * 0.64).clamp(180.0, 232.0);
+                theme::anillo_temporizador(
                     ui,
                     pal,
                     progreso,
                     &tiempo_txt,
-                    etiqueta,
-                    color_arco,
-                    size_ring,
+                    etq,
+                    col,
+                    ring_sz,
                     time,
-                    self.corriendo && anim,
+                    self.entreno.corriendo,
                 );
 
-                ui.add_space(12.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    for s in [30_u64, 45, 60, 90, 120] {
-                        let sel = self.duracion_actual.as_secs() == s;
-                        if boton_cristal(ui, pal, &format!("{s}s"), 30.0, 56.0, sel).clicked() {
-                            self.duracion_actual = Duration::from_secs(s);
-                            self.restante = self.duracion_actual;
-                            self.corriendo = false;
-                            self.ultimo_tick = None;
-                        }
-                    }
-                });
+                ui.add_space(10.0);
 
-                ui.add_space(12.0);
-                let w = ui.available_width();
-                let w_main = (w - 8.0) * 0.56;
-                let w_sec = (w - 8.0) * 0.44;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let lbl = if self.corriendo { "Pausar" } else { "Iniciar" };
-                    if boton_cristal(ui, pal, lbl, 46.0, w_main, true).clicked() {
-                        if self.restante.is_zero() {
-                            self.restante = self.duracion_actual;
+                // Controles principales estilo reproductor Rustify
+                let bw = ui.available_width();
+                if self.entreno.modo == EntrenoModo::Descanso {
+                    let half = ((bw - 8.0) / 2.0).max(100.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if theme::boton_pill(
+                            ui,
+                            pal,
+                            if self.entreno.corriendo {
+                                "Pausar"
+                            } else {
+                                "Reanudar"
+                            },
+                            42.0,
+                            half,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.entreno.corriendo = !self.entreno.corriendo;
+                            self.entreno.ultimo_tick = Some(Instant::now());
                         }
-                        self.corriendo = !self.corriendo;
-                        self.ultimo_tick = if self.corriendo {
-                            Some(Instant::now())
-                        } else {
-                            None
-                        };
-                        if self.corriendo && self.inicio_sesion.is_none() {
-                            self.inicio_sesion = Some(Instant::now());
+                        if theme::boton_cristal(ui, pal, "Saltar descanso", 42.0, half, true)
+                            .clicked()
+                        {
+                            self.preparar_ejercicio_entreno();
                         }
+                    });
+                } else {
+                    if ej.tipo == TipoMedida::TiempoSegs {
+                        let half = ((bw - 8.0) / 2.0).max(100.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if theme::boton_cristal(
+                                ui,
+                                pal,
+                                if self.entreno.corriendo {
+                                    "Pausar"
+                                } else {
+                                    "Iniciar tiempo"
+                                },
+                                44.0,
+                                half,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                if self.entreno.inicio_sesion.is_none() {
+                                    self.entreno.inicio_sesion = Some(Instant::now());
+                                }
+                                self.entreno.corriendo = !self.entreno.corriendo;
+                                self.entreno.ultimo_tick = Some(Instant::now());
+                            }
+                            if theme::boton_pill(ui, pal, "Serie hecha", 44.0, half, true).clicked()
+                            {
+                                self.avanzar_serie();
+                            }
+                        });
+                    } else if theme::boton_cristal(ui, pal, "Completar serie", 46.0, bw, true)
+                        .clicked()
+                    {
+                        self.avanzar_serie();
                     }
-                    if boton_cristal(ui, pal, "Reiniciar", 46.0, w_sec, false).clicked() {
-                        self.restante = self.duracion_actual;
-                        self.corriendo = false;
-                        self.ultimo_tick = None;
-                    }
-                });
+                }
 
                 ui.add_space(8.0);
-                let w_half = (w - 8.0) * 0.5;
+                let w3 = ((bw - 12.0) / 3.0).max(76.0);
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if boton_cristal(ui, pal, "+1 Serie hecha", 40.0, w_half, false).clicked() {
-                        self.registrar_serie();
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if theme::boton_pill(ui, pal, "Anterior", 34.0, w3, false).clicked()
+                        && self.entreno.item_idx > 0
+                    {
+                        self.entreno.item_idx -= 1;
+                        self.entreno.serie_actual = 1;
+                        self.preparar_ejercicio_entreno();
                     }
-                    if boton_cristal(ui, pal, "Siguiente ejerc.", 40.0, w_half, false).clicked() {
-                        self.entreno_ej_idx = (self.entreno_ej_idx + 1) % cola.len();
-                        self.series_hechas_ej = 0;
-                        self.preparar_tiempo_ejercicio_actual();
+                    if theme::boton_pill(ui, pal, "Reiniciar", 34.0, w3, false).clicked() {
+                        self.entreno = EntrenoState::new(self.dia_sel_entreno);
+                        self.preparar_ejercicio_entreno();
+                    }
+                    if theme::boton_pill(ui, pal, "Siguiente", 34.0, w3, false).clicked()
+                        && self.entreno.item_idx + 1 < items.len()
+                    {
+                        self.entreno.item_idx += 1;
+                        self.entreno.serie_actual = 1;
+                        self.preparar_ejercicio_entreno();
                     }
                 });
             });
@@ -2128,251 +1986,226 @@ impl FitnessGlassApp {
 
         ui.add_space(12.0);
 
-        let mut jump_to: Option<usize> = None;
-        let mut do_finish = false;
-
-        glass_card(ui, pal, 20.0, egui::vec2(14.0, 12.0), |ui| {
-            let ratio_target = self.ejercicios_completados.len() as f32 / cola.len().max(1) as f32;
-            let ratio_anim = if anim {
-                ui.ctx()
-                    .animate_value_with_time(egui::Id::new("cola_prog"), ratio_target, 0.28)
-            } else {
-                ratio_target
-            };
-
-            ui.horizontal(|ui| {
-                ui.label(rich_bold(
-                    format!("SESIÓN ({}/{})", self.ejercicios_completados.len(), cola.len()),
-                    pal.fs(11.0),
-                    pal.text_muted,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(rich_med(
-                        format!("{} series", self.series_totales_sesion),
-                        pal.fs(11.0),
-                        pal.accent,
+        // Lista de ejercicios de la sesión
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 12.0), |ui| {
+            ui.label(theme::rich_bold("Lista de hoy", pal.fs(14.0), pal.text_primary));
+            ui.add_space(6.0);
+            for (idx, (e, c)) in items.iter().enumerate() {
+                let done = self.entreno.ejercicios_completados.contains(&e.id);
+                let actual = idx == cur_idx;
+                let resp = ui.horizontal(|ui| {
+                    let lbl_col = if actual {
+                        pal.accent
+                    } else if done {
+                        pal.success
+                    } else {
+                        pal.text_primary
+                    };
+                    let pref = if done { "✓ " } else { "" };
+                    ui.label(theme::rich_bold(
+                        format!("{pref}{}", e.nombre),
+                        pal.fs(13.0),
+                        lbl_col,
                     ));
-                });
-            });
-            ui.add_space(6.0);
-            let (bar_rect, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
-            ui.painter()
-                .rect_filled(bar_rect, Rounding::same(3.0), pal.glass_surface_subtle);
-            let fill_w = (bar_rect.width() * ratio_anim.clamp(0.0, 1.0)).max(0.0);
-            if fill_w > 1.0 {
-                let fill_r = egui::Rect::from_min_size(
-                    bar_rect.left_top(),
-                    egui::vec2(fill_w, bar_rect.height()),
-                );
-                ui.painter().rect_filled(fill_r, Rounding::same(3.0), pal.accent);
-            }
-            ui.add_space(10.0);
-
-            for (i, id) in cola.iter().enumerate() {
-                let nombre = self
-                    .data
-                    .buscar_ejercicio(*id)
-                    .map(|e| e.nombre.as_str())
-                    .unwrap_or("Ejercicio");
-                let actual = i == self.entreno_ej_idx;
-                let hecho = self.ejercicios_completados.contains(id);
-                let fill = if actual {
-                    pal.accent_glow
-                } else {
-                    pal.glass_surface_subtle
-                };
-                let resp = egui::Frame::none()
-                    .fill(fill)
-                    .stroke(Stroke::new(
-                        if actual { 1.2 } else { 1.0 },
-                        if actual {
-                            pal.accent_line
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let u = if e.tipo == TipoMedida::Repeticiones {
+                            "r"
                         } else {
-                            pal.glass_rim_side
-                        },
-                    ))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::symmetric(11.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(rich_bold(
-                                format!("{}. {}", i + 1, nombre),
-                                pal.fs(14.0),
-                                pal.text_primary,
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if hecho {
-                                        badge_pill(
-                                            ui,
-                                            pal,
-                                            "Hecho",
-                                            pal.success,
-                                            Color32::from_rgba_unmultiplied(
-                                                pal.success.r(),
-                                                pal.success.g(),
-                                                pal.success.b(),
-                                                26,
-                                            ),
-                                        );
-                                    } else if actual {
-                                        badge_pill(
-                                            ui,
-                                            pal,
-                                            "Actual",
-                                            pal.accent,
-                                            pal.accent_glow,
-                                        );
-                                    }
-                                },
-                            );
-                        });
-                    })
-                    .response
-                    .interact(Sense::click());
-                if resp.clicked() {
-                    jump_to = Some(i);
+                            "s"
+                        };
+                        ui.label(theme::rich_reg(
+                            format!("{}x{}{u}", c.series, c.valor),
+                            pal.fs(12.0),
+                            pal.text_secondary,
+                        ));
+                    });
+                });
+                if ui
+                    .interact(
+                        resp.response.rect,
+                        egui::Id::new(("ent_jump", idx)),
+                        Sense::click(),
+                    )
+                    .clicked()
+                {
+                    self.entreno.item_idx = idx;
+                    self.entreno.serie_actual = 1;
+                    self.preparar_ejercicio_entreno();
                 }
-                ui.add_space(5.0);
-            }
-            ui.add_space(6.0);
-            let wf = ui.available_width();
-            if boton_cristal(ui, pal, "Finalizar y guardar sesión", 44.0, wf, true).clicked() {
-                do_finish = true;
+                ui.add_space(4.0);
             }
         });
-
-        if let Some(i) = jump_to {
-            self.entreno_ej_idx = i;
-            self.series_hechas_ej = 0;
-            self.preparar_tiempo_ejercicio_actual();
-        }
-        if do_finish {
-            self.finalizar_sesion();
-        }
     }
 
-    fn vista_ajustes(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let logo_tex = self.logo_tex.clone();
-        let estado_txt = self.estado_guardado.clone();
-
-        ui.label(rich_bold("PREFERENCIAS", pal.fs(11.0), pal.text_muted));
-        ui.label(rich_bold("Ajustes y temas", pal.fs(24.0), pal.text_primary));
-        ui.label(rich_reg(
-            "Personaliza apariencia, imagen de perfil y colores",
-            pal.fs(12.0),
-            pal.text_secondary,
-        ));
-        ui.add_space(12.0);
-
-        let idx = self.data.perfil_activo_idx();
-        let perfil_id = self.data.perfiles[idx].id;
-        let perfil_nombre = self.data.perfiles[idx].nombre.clone();
-        let perfil_color = self.data.perfiles[idx].avatar_color_idx;
-        let perfil_objetivo = self.data.perfiles[idx].objetivo;
-        let perfil_nivel = self.data.perfiles[idx].nivel;
-        let tiene_varios = self.data.perfiles.len() > 1;
-        let tex_activo = self.textura_avatar(perfil_id);
-
+    fn render_ajustes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette) {
         let mut changed = false;
-        let mut abrir_avatar = false;
 
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.label(rich_bold("PERSONA ACTIVA", pal.fs(11.0), pal.text_muted));
-            ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(theme::rich_bold("Ajustes", pal.fs(22.0), pal.text_primary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (txt, fg) = if self.error_guardado.is_some() {
+                    ("Error al guardar", pal.danger)
+                } else if self.dirty {
+                    ("Guardando...", pal.warning)
+                } else {
+                    ("Guardado automático", pal.success)
+                };
+                theme::badge_pill(
+                    ui,
+                    pal,
+                    txt,
+                    fg,
+                    Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 24),
+                );
+            });
+        });
+
+        ui.add_space(10.0);
+
+        // === PERFIL ACTIVO Y FOTO ===
+        let p_idx = self.data.perfil_activo_idx();
+        let perfil_id = self.data.perfiles[p_idx].id;
+        let perfil_color = self.data.perfiles[p_idx].avatar_color_idx;
+        let tiene_foto = self.data.perfiles[p_idx].avatar_path.is_some();
+        let nombre_snap = self.data.perfiles[p_idx].nombre.clone();
+        let num_perfiles = self.data.perfiles.len();
+        let tex_avatar = self.obtener_textura_avatar(ctx, perfil_id);
+
+        let mut pedir_galeria = false;
+        let mut pedir_quitar_foto = false;
+        let mut toggle_kb_perfil = false;
+
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold("Perfil activo", pal.fs(15.0), pal.text_primary));
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let (av_rect, av_resp) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::click());
-                dibujar_avatar_perfil(
+                let (av_rect, av_resp) =
+                    ui.allocate_exact_size(egui::vec2(66.0, 66.0), Sense::click());
+                theme::dibujar_avatar_perfil(
                     ui.painter(),
                     av_rect.center(),
-                    24.0,
+                    31.0,
                     perfil_color,
-                    &perfil_nombre,
-                    tex_activo.as_ref(),
+                    &nombre_snap,
+                    tex_avatar.as_ref(),
                     pal.es_claro,
                 );
                 if av_resp.clicked() {
-                    abrir_avatar = true;
+                    pedir_galeria = true;
                 }
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(rich_bold(&perfil_nombre, pal.fs(20.0), pal.text_primary));
-                    ui.label(rich_reg(
-                        format!("{} · {}", perfil_objetivo.nombre(), perfil_nivel.nombre()),
-                        pal.fs(12.0),
-                        pal.text_secondary,
-                    ));
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    if theme::boton_cristal(ui, pal, "Elegir foto de galería", 36.0, 185.0, true)
+                        .clicked()
+                    {
+                        pedir_galeria = true;
+                    }
+                    if tiene_foto
+                        && theme::boton_peligro(ui, pal, "Quitar foto", 30.0, 120.0, false)
+                            .clicked()
+                    {
+                        pedir_quitar_foto = true;
+                    } else if self.esperando_galeria_perfil.is_some() {
+                        ui.label(theme::rich_reg(
+                            "Abriendo galería...",
+                            pal.fs(11.0),
+                            pal.accent,
+                        ));
+                    } else {
+                        ui.label(theme::rich_reg(
+                            "Podrás acercar y acomodar la foto.",
+                            pal.fs(11.0),
+                            pal.text_muted,
+                        ));
+                    }
                 });
             });
 
             ui.add_space(10.0);
-            let hw = (ui.available_width() - 8.0) * 0.5;
+            ui.label(theme::rich_reg(
+                "Tu nombre (se muestra en la bienvenida)",
+                pal.fs(12.0),
+                pal.text_secondary,
+            ));
+            ui.add_space(4.0);
+            let p_mut = &mut self.data.perfiles[p_idx];
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "Cambiar foto", 34.0, hw, false).clicked() {
-                    abrir_avatar = true;
+                let tw = (ui.available_width() - 86.0).max(120.0);
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut p_mut.nombre)
+                            .desired_width(tw)
+                            .font(theme::font_reg(pal.fs(14.0)))
+                            .hint_text("Ej. Evan"),
+                    )
+                    .changed()
+                {
+                    changed = true;
                 }
-                if boton_cristal(ui, pal, "Renombrar", 34.0, hw, false).clicked() {
-                    self.modal_editar_nombre = !self.modal_editar_nombre;
-                    self.edit_nombre_persona = perfil_nombre.clone();
+                if theme::boton_pill(
+                    ui,
+                    pal,
+                    "Teclado",
+                    34.0,
+                    78.0,
+                    self.teclado_target == Some(TecladoTarget::PerfilNombre),
+                )
+                .clicked()
+                {
+                    toggle_kb_perfil = true;
                 }
             });
 
-            if self.modal_selector_avatar {
-                self.render_selector_avatar(ui, pal, perfil_id);
-            }
-
-            if self.modal_editar_nombre {
-                ui.add_space(8.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.edit_nombre_persona)
-                        .font(font_reg(pal.fs(14.0)))
-                        .desired_width(ui.available_width())
-                        .margin(egui::Margin::symmetric(10.0, 8.0)),
-                );
-                ui.add_space(6.0);
-                if boton_cristal(ui, pal, "Aplicar nombre", 34.0, ui.available_width(), true)
-                    .clicked()
-                {
-                    let limpio = self.edit_nombre_persona.trim();
-                    if !limpio.is_empty() {
-                        self.data.perfiles[idx].nombre = limpio.into();
-                        self.modal_editar_nombre = false;
+            ui.add_space(8.0);
+            ui.label(theme::rich_reg("Color de aro", pal.fs(12.0), pal.text_secondary));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for i in 0..8 {
+                    let (ring, core, _) = theme::avatar_tone(i, pal.es_claro);
+                    let (sr, sresp) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
+                    ui.painter().circle_filled(sr.center(), 11.0, core);
+                    ui.painter().circle_stroke(
+                        sr.center(),
+                        11.5,
+                        Stroke::new(if p_mut.avatar_color_idx == i { 2.4 } else { 1.2 }, ring),
+                    );
+                    if sresp.clicked() {
+                        p_mut.avatar_color_idx = i;
                         changed = true;
-                        self.notificar("Nombre actualizado");
                     }
                 }
-            }
+            });
 
-            ui.add_space(10.0);
-            ui.label(rich_bold("OBJETIVO", pal.fs(11.0), pal.text_muted));
+            ui.add_space(8.0);
+            ui.label(theme::rich_reg("Objetivo", pal.fs(12.0), pal.text_secondary));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 for obj in ObjetivoPersona::todos() {
-                    let sel = self.data.perfiles[idx].objetivo == obj;
-                    let bw = ancho_chip(ui, pal, obj.nombre(), 76.0);
-                    if boton_cristal(ui, pal, obj.nombre(), 30.0, bw, sel).clicked() {
-                        self.data.perfiles[idx].objetivo = obj;
+                    let w = ancho_pill(ui, obj.nombre(), pal.fs(11.0), 10.0, 62.0);
+                    if theme::boton_pill(ui, pal, obj.nombre(), 30.0, w, p_mut.objetivo == obj)
+                        .clicked()
+                    {
+                        p_mut.objetivo = obj;
                         changed = true;
                     }
                 }
             });
 
             ui.add_space(8.0);
-            ui.label(rich_bold("NIVEL", pal.fs(11.0), pal.text_muted));
+            ui.label(theme::rich_reg("Nivel", pal.fs(12.0), pal.text_secondary));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for nv in NivelPersona::todos() {
-                    let sel = self.data.perfiles[idx].nivel == nv;
-                    let bw = ancho_chip(ui, pal, nv.nombre(), 84.0);
-                    if boton_cristal(ui, pal, nv.nombre(), 30.0, bw, sel).clicked() {
-                        self.data.perfiles[idx].nivel = nv;
+                for niv in NivelPersona::todos() {
+                    let w = ancho_pill(ui, niv.nombre(), pal.fs(11.0), 10.0, 74.0);
+                    if theme::boton_pill(ui, pal, niv.nombre(), 30.0, w, p_mut.nivel == niv)
+                        .clicked()
+                    {
+                        p_mut.nivel = niv;
                         changed = true;
                     }
                 }
@@ -2380,658 +2213,1057 @@ impl FitnessGlassApp {
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "+ Nueva persona", 36.0, if tiene_varios { hw } else { ui.available_width() }, false).clicked() {
-                    self.modal_nueva_persona = !self.modal_nueva_persona;
-                    self.nuevo_nombre_persona.clear();
-                    self.nuevo_avatar_color = self.data.perfiles.len() % 8;
-                }
-                if tiene_varios {
-                    let lbl = if self.confirmar_borrar_perfil {
-                        "Confirmar borrar"
+                if theme::boton_pill(
+                    ui,
+                    pal,
+                    if self.mostrar_form_nuevo_perfil {
+                        "Cerrar"
                     } else {
-                        "Borrar perfil"
-                    };
-                    if boton_peligro(ui, pal, lbl, 36.0, hw, self.confirmar_borrar_perfil).clicked()
-                    {
-                        if self.confirmar_borrar_perfil {
-                            let del_id = self.data.perfiles[idx].id;
-                            self.quitar_foto_perfil(del_id);
-                            self.data.perfiles.retain(|p| p.id != del_id);
-                            self.data.perfil_activo_id = self.data.perfiles[0].id;
-                            self.confirmar_borrar_perfil = false;
-                            changed = true;
-                            self.notificar("Perfil eliminado");
+                        "+ Nuevo perfil"
+                    },
+                    32.0,
+                    118.0,
+                    false,
+                )
+                .clicked()
+                {
+                    self.mostrar_form_nuevo_perfil = !self.mostrar_form_nuevo_perfil;
+                }
+                if num_perfiles > 1 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let lbl = if self.confirm_borrar_perfil {
+                            "Confirmar borrado"
                         } else {
-                            self.confirmar_borrar_perfil = true;
+                            "Borrar perfil"
+                        };
+                        if theme::boton_peligro(
+                            ui,
+                            pal,
+                            lbl,
+                            32.0,
+                            126.0,
+                            self.confirm_borrar_perfil,
+                        )
+                        .clicked()
+                        {
+                            if self.confirm_borrar_perfil {
+                                let rem = self.data.perfiles.remove(p_idx);
+                                if let Some(ref ap) = rem.avatar_path {
+                                    let _ = std::fs::remove_file(ap);
+                                }
+                                self.avatar_textures.remove(&rem.id);
+                                self.data.perfil_activo_id = self.data.perfiles[0].id;
+                                self.confirm_borrar_perfil = false;
+                                changed = true;
+                                self.mostrar_toast("Perfil eliminado", false);
+                            } else {
+                                self.confirm_borrar_perfil = true;
+                            }
                         }
-                    }
+                    });
                 }
             });
 
-            if self.modal_nueva_persona {
-                self.render_form_nueva_persona(ui, pal);
+            if self.mostrar_form_nuevo_perfil {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let tw = (ui.available_width() - 96.0).max(120.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.nuevo_perfil_nombre)
+                            .desired_width(tw)
+                            .hint_text("Nombre del perfil"),
+                    );
+                    if theme::boton_cristal(ui, pal, "Crear", 34.0, 86.0, true).clicked() {
+                        let nom = self.nuevo_perfil_nombre.trim();
+                        let nom_final = if nom.is_empty() {
+                            format!("Perfil {}", self.data.siguiente_perfil_id)
+                        } else {
+                            nom.to_owned()
+                        };
+                        let nid = self.data.siguiente_perfil_id;
+                        self.data.siguiente_perfil_id += 1;
+                        let nuevo = data::crear_perfil_nuevo(
+                            nid,
+                            nom_final,
+                            ObjetivoPersona::Fuerza,
+                            NivelPersona::Intermedio,
+                            (nid as usize) % 8,
+                            &self.data.catalogo,
+                            self.data.ajustes.descanso_default_secs,
+                        );
+                        self.data.perfiles.push(nuevo);
+                        self.data.perfil_activo_id = nid;
+                        self.nuevo_perfil_nombre.clear();
+                        self.mostrar_form_nuevo_perfil = false;
+                        changed = true;
+                        self.mostrar_toast("Perfil creado", false);
+                    }
+                });
             }
         });
 
-        if abrir_avatar {
-            self.modal_selector_avatar = !self.modal_selector_avatar;
-            if self.modal_selector_avatar {
-                self.escanear_galeria();
-            }
+        if pedir_galeria {
+            self.abrir_galeria_perfil(perfil_id);
+        }
+        if pedir_quitar_foto {
+            self.quitar_foto_perfil(perfil_id);
+        }
+        if toggle_kb_perfil {
+            self.teclado_target = if self.teclado_target == Some(TecladoTarget::PerfilNombre) {
+                None
+            } else {
+                Some(TecladoTarget::PerfilNombre)
+            };
         }
 
         ui.add_space(12.0);
 
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.label(rich_bold("TEMAS SÓLIDOS (12)", pal.fs(11.0), pal.text_muted));
+        // === APARIENCIA (TEMAS + ACENTOS + SLIDERS RUSTIFY) ===
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold("Tema y estilo", pal.fs(15.0), pal.text_primary));
             ui.add_space(8.0);
-            let modos = ModoFondo::todos();
+
+            let cols = if ui.available_width() >= 340.0 { 3 } else { 2 };
             let gap = 8.0;
-            let tw = (ui.available_width() - gap) * 0.5;
-            for pair in modos.chunks(2) {
+            let tw = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
+            for chunk in models::ModoFondo::todos().chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    for &modo in pair {
-                        let sel = self.data.ajustes.modo_fondo == modo;
-                        if tarjeta_tema(ui, pal, modo, sel, tw).clicked() {
-                            self.data.ajustes.modo_fondo = modo;
+                    for modo in chunk {
+                        if theme::tarjeta_tema(
+                            ui,
+                            pal,
+                            *modo,
+                            self.data.ajustes.modo_fondo == *modo,
+                            tw,
+                        )
+                        .clicked()
+                        {
+                            self.data.ajustes.modo_fondo = *modo;
                             changed = true;
                         }
                     }
                 });
-                ui.add_space(gap);
+                ui.add_space(6.0);
             }
 
             ui.add_space(6.0);
-            ui.label(rich_bold("COLOR DE ACENTO (14)", pal.fs(11.0), pal.text_muted));
+            ui.label(theme::rich_reg("Color de acento", pal.fs(12.0), pal.text_secondary));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for tema in TemaAcento::todos() {
-                    let sel = self.data.ajustes.acento == tema;
-                    let col = accent_swatch(tema, pal.es_claro);
-                    let galley = ui.painter().layout_no_wrap(
-                        tema.nombre().to_owned(),
-                        font_reg(pal.fs(12.0)),
-                        pal.text_primary,
-                    );
-                    let pill_w = (galley.size().x + 38.0).max(86.0);
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(pill_w, 32.0), Sense::click());
-                    let fill = if sel {
-                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 38)
-                    } else {
-                        pal.glass_surface_subtle
-                    };
-                    ui.painter().rect_filled(r, Rounding::same(11.0), fill);
-                    ui.painter().rect_stroke(
-                        r,
-                        Rounding::same(11.0),
-                        Stroke::new(
-                            if sel { 1.5 } else { 1.0 },
-                            if sel { col } else { pal.glass_rim_side },
-                        ),
-                    );
-                    ui.painter()
-                        .circle_filled(egui::pos2(r.left() + 14.0, r.center().y), 5.5, col);
-                    ui.painter().galley(
-                        snap_pos(
-                            ui.painter(),
-                            egui::pos2(r.left() + 26.0, r.center().y - galley.size().y * 0.5),
-                        ),
-                        galley,
-                        pal.text_primary,
+                for ac in models::TemaAcento::todos() {
+                    let activo = self.data.ajustes.acento == ac;
+                    let w = ancho_pill(ui, ac.nombre(), pal.fs(11.0), 10.0, 58.0);
+                    let resp = theme::boton_pill(ui, pal, ac.nombre(), 30.0, w, activo);
+                    let sw_col = theme::accent_swatch(ac, pal.es_claro);
+                    ui.painter().circle_filled(
+                        egui::pos2(resp.rect.right() - 7.0, resp.rect.top() + 7.0),
+                        4.0,
+                        sw_col,
                     );
                     if resp.clicked() {
-                        self.data.ajustes.acento = tema;
+                        self.data.ajustes.acento = ac;
                         changed = true;
                     }
                 }
-            });
-
-            ui.add_space(12.0);
-            ui.label(rich_med(
-                format!(
-                    "Contraste de tarjetas: {:.0}%",
-                    self.data.ajustes.intensidad_cristal * 100.0
-                ),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            if ui
-                .add(
-                    egui::Slider::new(&mut self.data.ajustes.intensidad_cristal, 0.30..=1.0)
-                        .show_value(false),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-
-            ui.add_space(8.0);
-            ui.label(rich_med(
-                format!(
-                    "Tamaño de fuente Roboto: {:.0}%",
-                    self.data.ajustes.escala_texto * 100.0
-                ),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            ui.add_space(4.0);
-            let third = (ui.available_width() - 12.0) / 3.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for (lbl, val) in [("Pequeña", 0.92_f32), ("Normal", 1.00_f32), ("Grande", 1.12_f32)]
-                {
-                    let sel = (self.data.ajustes.escala_texto - val).abs() < 0.03;
-                    if boton_cristal(ui, pal, lbl, 30.0, third, sel).clicked() {
-                        self.data.ajustes.escala_texto = val;
-                        changed = true;
-                    }
-                }
-            });
-            ui.add_space(4.0);
-            if ui
-                .add(
-                    egui::Slider::new(&mut self.data.ajustes.escala_texto, 0.88..=1.22)
-                        .show_value(false),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-        });
-
-        ui.add_space(12.0);
-
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
-            ui.label(rich_bold(
-                "ENTRENAMIENTO Y RENDIMIENTO",
-                pal.fs(11.0),
-                pal.text_muted,
-            ));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(rich_med("Animaciones fluidas", pal.fs(12.0), pal.text_secondary));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if switch_cristal(ui, pal, &mut self.data.ajustes.animaciones_fluidas, anim)
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(rich_med(
-                    "Resplandor sutil en el fondo",
-                    pal.fs(12.0),
-                    pal.text_secondary,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if switch_cristal(ui, pal, &mut self.data.ajustes.fondo_animado, anim)
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(rich_med(
-                    "Auto-iniciar descanso tras serie",
-                    pal.fs(12.0),
-                    pal.text_secondary,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if switch_cristal(ui, pal, &mut self.data.ajustes.auto_descanso, anim)
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(rich_med(
-                    "Mostrar bienvenida al abrir",
-                    pal.fs(12.0),
-                    pal.text_secondary,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if switch_cristal(ui, pal, &mut self.data.ajustes.mostrar_bienvenida, anim)
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                });
             });
 
             ui.add_space(10.0);
-            ui.label(rich_med(
-                format!(
-                    "Descanso por defecto: {} seg",
-                    self.data.ajustes.descanso_default_secs
-                ),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            if ui
-                .add(egui::Slider::new(
-                    &mut self.data.ajustes.descanso_default_secs,
-                    15..=180,
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-
-            ui.add_space(6.0);
-            ui.label(rich_med(
-                format!("Zona horaria (UTC): {:+}", self.data.ajustes.zona_horaria_horas),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            if ui
-                .add(egui::Slider::new(
-                    &mut self.data.ajustes.zona_horaria_horas,
-                    -12..=14,
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-
-            ui.add_space(6.0);
-            ui.label(rich_med(
-                format!("Margen superior (cámara): {:.0}", self.data.ajustes.margen_superior),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            if ui
-                .add(egui::Slider::new(
-                    &mut self.data.ajustes.margen_superior,
-                    0.0..=80.0,
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-
-            ui.add_space(4.0);
-            ui.label(rich_med(
-                format!(
-                    "Margen inferior (botones/gestos): {:.0}",
-                    self.data.ajustes.margen_inferior
-                ),
-                pal.fs(12.0),
-                pal.text_secondary,
-            ));
-            ui.label(rich_reg(
-                "48–60 recomendado si usas navegación de 3 botones",
-                pal.fs(11.0),
-                pal.text_muted,
-            ));
-            if ui
-                .add(egui::Slider::new(
-                    &mut self.data.ajustes.margen_inferior,
-                    0.0..=80.0,
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-        });
-
-        ui.add_space(12.0);
-
-        let mut do_save = false;
-        let mut do_reset = false;
-        let conf_reset = self.confirmar_reset_todo;
-
-        glass_card(ui, pal, 20.0, egui::vec2(16.0, 14.0), |ui| {
             ui.horizontal(|ui| {
-                let (lr, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
-                dibujar_logo(ui.painter(), logo_tex.as_ref(), lr.center(), 46.0, pal);
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    ui.label(rich_bold("Fitness Glass v3.1.0", pal.fs(16.0), pal.text_primary));
-                    ui.label(rich_med(estado_txt, pal.fs(11.0), pal.success));
-                    ui.label(rich_reg(
-                        "Roboto · Guardado atómico con respaldo (.bak)",
-                        pal.fs(11.0),
-                        pal.text_muted,
+                ui.label(theme::rich_reg(
+                    "Contraste de tarjetas",
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("{:.0}%", self.data.ajustes.intensidad_cristal * 100.0),
+                        pal.fs(12.0),
+                        pal.text_primary,
                     ));
                 });
             });
-            ui.add_space(10.0);
-            let hw = (ui.available_width() - 8.0) * 0.5;
+            if theme::slider_rustify(
+                ui,
+                pal,
+                &mut self.data.ajustes.intensidad_cristal,
+                0.30,
+                1.0,
+                false,
+            )
+            .changed()
+            {
+                changed = true;
+            }
+
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if boton_cristal(ui, pal, "Guardar ahora", 38.0, hw, true).clicked() {
-                    do_save = true;
-                }
-                let r_lbl = if conf_reset {
-                    "Confirmar reset"
-                } else {
-                    "Restablecer todo"
-                };
-                if boton_peligro(ui, pal, r_lbl, 38.0, hw, conf_reset).clicked() {
-                    do_reset = true;
-                }
+                ui.label(theme::rich_reg(
+                    "Tamaño de texto",
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("{:.0}%", self.data.ajustes.escala_texto * 100.0),
+                        pal.fs(12.0),
+                        pal.text_primary,
+                    ));
+                });
             });
-        });
-
-        if do_save {
-            self.guardar_ahora();
-            self.notificar("Cambios guardados");
-        }
-        if do_reset {
-            if self.confirmar_reset_todo {
-                self.data = data::datos_iniciales();
-                self.avatar_tex.clear();
-                self.confirmar_reset_todo = false;
-                self.ultimo_estilo_key = None;
-                self.guardar_ahora();
-                self.notificar("App restablecida");
-            } else {
-                self.confirmar_reset_todo = true;
+            if theme::slider_rustify(
+                ui,
+                pal,
+                &mut self.data.ajustes.escala_texto,
+                0.88,
+                1.22,
+                false,
+            )
+            .changed()
+            {
+                changed = true;
             }
-        }
-        if changed {
-            self.marcar_sucio();
-        }
-    }
 
-    fn barra_navegacion_cristal(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let items: [(Pantalla, &str, Icono); 5] = [
-            (Pantalla::Inicio, "Inicio", Icono::Inicio),
-            (Pantalla::Dias, "Días", Icono::Dias),
-            (Pantalla::Ejercicios, "Ejerc.", Icono::Ejercicios),
-            (Pantalla::Entreno, "Entreno", Icono::Entreno),
-            (Pantalla::Ajustes, "Ajustes", Icono::Ajustes),
-        ];
-
-        let target_idx = items
-            .iter()
-            .position(|(p, _, _)| *p == self.pantalla)
-            .unwrap_or(0) as f32;
-        let anim_idx = if self.data.ajustes.animaciones_fluidas {
-            ui.ctx()
-                .animate_value_with_time(egui::Id::new("dock_pill_pos"), target_idx, 0.22)
-        } else {
-            target_idx
-        };
-
-        ui.add_space(6.0);
-        let pad_x = 12.0;
-        let bar_w = (ui.available_width() - pad_x * 2.0).max(200.0);
-        let mut destino: Option<Pantalla> = None;
-
-        ui.horizontal(|ui| {
-            ui.add_space(pad_x);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 64.0), Sense::hover());
-            let painter = ui.painter();
-            let r = Rounding::same(22.0);
-
-            painter.rect_filled(
-                rect.translate(egui::vec2(0.0, 2.5)),
-                r,
-                pal.glass_shadow_soft,
-            );
-            painter.rect_filled(rect, r, pal.dock_fill);
-            painter.rect_stroke(rect, r, Stroke::new(1.0, pal.glass_rim_side));
-
-            let tab_w = bar_w / items.len() as f32;
-            let pill_rect = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + anim_idx * tab_w + 5.0, rect.top() + 5.0),
-                egui::vec2(tab_w - 10.0, 54.0),
-            );
-            painter.rect_filled(pill_rect, Rounding::same(16.0), pal.accent_glow);
-            painter.rect_stroke(
-                pill_rect,
-                Rounding::same(16.0),
-                Stroke::new(1.0, pal.accent_line),
-            );
-
-            for (i, (pant, lbl, ic)) in items.iter().enumerate() {
-                let tab_rect = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + i as f32 * tab_w, rect.top()),
-                    egui::vec2(tab_w, 64.0),
-                );
-                let resp = ui.interact(tab_rect, ui.id().with(("nav", i)), Sense::click());
-                let activo = self.pantalla == *pant;
-                let col = if activo {
-                    if pal.es_claro {
-                        pal.accent
-                    } else {
-                        pal.accent_soft
+            ui.add_space(8.0);
+            let animar = self.data.ajustes.animaciones_fluidas;
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg(
+                    "Resplandor sutil de fondo",
+                    pal.fs(13.0),
+                    pal.text_primary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::switch_cristal(ui, pal, &mut self.data.ajustes.fondo_animado, animar)
+                        .changed()
+                    {
+                        changed = true;
                     }
-                } else {
-                    pal.text_muted
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg(
+                    "Animaciones fluidas",
+                    pal.fs(13.0),
+                    pal.text_primary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::switch_cristal(
+                        ui,
+                        pal,
+                        &mut self.data.ajustes.animaciones_fluidas,
+                        animar,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg(
+                    "Animación de bienvenida",
+                    pal.fs(13.0),
+                    pal.text_primary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::switch_cristal(
+                        ui,
+                        pal,
+                        &mut self.data.ajustes.mostrar_bienvenida,
+                        animar,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            if theme::boton_pill(ui, pal, "Ver bienvenida ahora", 34.0, 178.0, false).clicked() {
+                self.splash = SplashState {
+                    inicio: Instant::now(),
+                    duracion: 2.6,
+                    activo: true,
                 };
-                let lift = if activo { -2.0 } else { 0.0 };
-                dibujar_icono(
-                    painter,
-                    egui::pos2(tab_rect.center().x, tab_rect.center().y - 8.0 + lift),
-                    if activo { 22.0 } else { 20.0 },
-                    *ic,
-                    col,
-                );
-                painter.text(
-                    snap_pos(painter, egui::pos2(tab_rect.center().x, tab_rect.center().y + 15.0)),
-                    egui::Align2::CENTER_CENTER,
-                    *lbl,
-                    if activo {
-                        font_bold(pal.fs(11.0))
-                    } else {
-                        font_reg(pal.fs(11.0))
-                    },
-                    col,
-                );
-                if resp.clicked() {
-                    destino = Some(*pant);
-                }
             }
         });
 
-        if let Some(d) = destino {
-            self.ir_a(d);
+        ui.add_space(12.0);
+
+        // === ENTRENAMIENTO Y PANTALLA ===
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold(
+                "Entrenamiento y pantalla",
+                pal.fs(15.0),
+                pal.text_primary,
+            ));
+            ui.add_space(8.0);
+            let animar = self.data.ajustes.animaciones_fluidas;
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg(
+                    "Descanso automático entre series",
+                    pal.fs(13.0),
+                    pal.text_primary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::switch_cristal(ui, pal, &mut self.data.ajustes.auto_descanso, animar)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+            let mut d_val = self.data.ajustes.descanso_default_secs as f32;
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg("Descanso base", pal.fs(12.0), pal.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("{} seg", self.data.ajustes.descanso_default_secs),
+                        pal.fs(12.0),
+                        pal.accent,
+                    ));
+                });
+            });
+            if theme::slider_rustify(ui, pal, &mut d_val, 15.0, 240.0, true).changed() {
+                self.data.ajustes.descanso_default_secs = ((d_val / 5.0).round() * 5.0) as u32;
+                changed = true;
+            }
+
+            ui.add_space(6.0);
+            let mut z_val = self.data.ajustes.zona_horaria_horas as f32;
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg("Zona horaria", pal.fs(12.0), pal.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("UTC {:+}", self.data.ajustes.zona_horaria_horas),
+                        pal.fs(12.0),
+                        pal.text_primary,
+                    ));
+                });
+            });
+            if theme::slider_rustify(ui, pal, &mut z_val, -12.0, 14.0, false).changed() {
+                self.data.ajustes.zona_horaria_horas = z_val.round() as i32;
+                changed = true;
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg("Margen superior", pal.fs(12.0), pal.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("{:.0} px", self.data.ajustes.margen_superior),
+                        pal.fs(12.0),
+                        pal.text_primary,
+                    ));
+                });
+            });
+            if theme::slider_rustify(
+                ui,
+                pal,
+                &mut self.data.ajustes.margen_superior,
+                0.0,
+                80.0,
+                false,
+            )
+            .changed()
+            {
+                changed = true;
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(theme::rich_reg(
+                    "Margen inferior (barra Android)",
+                    pal.fs(12.0),
+                    pal.text_secondary,
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::rich_bold(
+                        format!("{:.0} px", self.data.ajustes.margen_inferior),
+                        pal.fs(12.0),
+                        pal.text_primary,
+                    ));
+                });
+            });
+            if theme::slider_rustify(
+                ui,
+                pal,
+                &mut self.data.ajustes.margen_inferior,
+                0.0,
+                80.0,
+                false,
+            )
+            .changed()
+            {
+                changed = true;
+            }
+        });
+
+        ui.add_space(12.0);
+
+        // === DATOS (SIN BOTÓN GUARDAR AHORA — CON RESTABLECER TODO + AVISO) ===
+        theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
+            ui.label(theme::rich_bold("Datos", pal.fs(15.0), pal.text_primary));
+            ui.add_space(4.0);
+            ui.label(theme::rich_reg(
+                "Todos tus ajustes, rutinas y perfiles se guardan automáticamente al instante.",
+                pal.fs(12.0),
+                pal.text_secondary,
+            ));
+            ui.add_space(12.0);
+            let bw = ui.available_width();
+            if theme::boton_peligro(ui, pal, "Restablecer todo", 42.0, bw, false).clicked() {
+                self.mostrar_confirm_reset = true;
+            }
+        });
+
+        if changed {
+            self.marcar_cambios(false);
         }
-        ui.add_space(self.data.ajustes.margen_inferior + 8.0);
     }
 
-    fn dibujar_toast_flotante(&self, ctx: &egui::Context, pal: &Palette) {
-        let Some((msg, ts)) = &self.aviso else {
+    fn render_teclado_virtual(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(target) = self.teclado_target else {
             return;
         };
-        let age = ts.elapsed().as_secs_f32();
-        let fade = if age < 0.20 {
-            age / 0.20
-        } else if age > 2.50 {
-            ((3.0 - age) / 0.50).clamp(0.0, 1.0)
+
+        let mut tecla: Option<char> = None;
+        let mut borrar = false;
+        let mut cerrar = false;
+        let screen = ctx.screen_rect();
+        let kb_w = (screen.width() - 16.0).min(460.0);
+        let bottom_off = self.data.ajustes.margen_inferior + 82.0;
+
+        egui::Area::new(egui::Id::new("teclado_virtual_area"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -bottom_off))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(pal.dock_fill)
+                    .rounding(Rounding::same(20.0))
+                    .stroke(Stroke::new(1.0, pal.glass_rim_top))
+                    .inner_margin(Margin::symmetric(8.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(kb_w - 16.0);
+                        let filas = [
+                            "QWERTYUIOP",
+                            "ASDFGHJKLÑ",
+                            "ZXCVBNM",
+                        ];
+                        for (fi, fila) in filas.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let cnt = fila.chars().count() as f32;
+                                let kw = ((ui.available_width() - 4.0 * (cnt - 1.0)) / cnt)
+                                    .clamp(24.0, 42.0);
+                                if fi == 2 {
+                                    ui.add_space(18.0);
+                                }
+                                for ch in fila.chars() {
+                                    let s = ch.to_string();
+                                    if theme::boton_pill(ui, pal, &s, 36.0, kw, false).clicked() {
+                                        tecla = Some(ch);
+                                    }
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let avail = ui.available_width();
+                            if theme::boton_pill(ui, pal, "Espacio", 36.0, avail * 0.44, false)
+                                .clicked()
+                            {
+                                tecla = Some(' ');
+                            }
+                            if theme::boton_pill(ui, pal, "Borrar", 36.0, avail * 0.27, false)
+                                .clicked()
+                            {
+                                borrar = true;
+                            }
+                            if theme::boton_cristal(ui, pal, "Listo", 36.0, avail * 0.25, true)
+                                .clicked()
+                            {
+                                cerrar = true;
+                            }
+                        });
+                    });
+            });
+
+        if tecla.is_some() || borrar {
+            let p_idx = self.data.perfil_activo_idx();
+            let buf: &mut String = match target {
+                TecladoTarget::PerfilNombre => &mut self.data.perfiles[p_idx].nombre,
+                TecladoTarget::RutinaDia(d) => {
+                    &mut self.data.perfiles[p_idx].plan_semanal[d].nombre_rutina
+                }
+                TecladoTarget::NuevoEjNombre => &mut self.nuevo_ej_nombre,
+                TecladoTarget::NuevoEjDesc => &mut self.nuevo_ej_desc,
+            };
+            if borrar {
+                buf.pop();
+            } else if let Some(ch) = tecla {
+                let c = if buf.is_empty() || buf.ends_with(' ') {
+                    ch
+                } else {
+                    ch.to_lowercase().next().unwrap_or(ch)
+                };
+                if buf.len() < 42 {
+                    buf.push(c);
+                }
+            }
+            if matches!(
+                target,
+                TecladoTarget::PerfilNombre | TecladoTarget::RutinaDia(_)
+            ) {
+                self.marcar_cambios(false);
+            }
+        }
+        if cerrar {
+            self.teclado_target = None;
+        }
+    }
+
+    fn render_modal_recorte(&mut self, ctx: &egui::Context, pal: &Palette) {
+        if self.crop.is_none() {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let mut accion_cancelar = false;
+        let mut accion_guardar: Option<(u32, PathBuf, f32, f32, f32)> = None;
+        let mt = ctx.input(|i| i.multi_touch());
+
+        egui::Area::new(egui::Id::new("modal_recorte_avatar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let bg_resp = ui.allocate_response(screen.size(), Sense::click());
+                let _ = bg_resp;
+                ui.painter().rect_filled(
+                    screen,
+                    Rounding::ZERO,
+                    Color32::from_rgba_unmultiplied(10, 11, 15, 224),
+                );
+
+                let card_w = (screen.width() - 32.0).clamp(260.0, 380.0);
+                let vp_sz = (card_w - 32.0).clamp(210.0, 290.0);
+                let circle_r = vp_sz * 0.43;
+                let circle_d = circle_r * 2.0;
+
+                let card_h = vp_sz + 188.0;
+                let card_rect =
+                    Rect::from_center_size(screen.center(), egui::vec2(card_w, card_h));
+                ui.painter()
+                    .rect_filled(card_rect, Rounding::same(24.0), pal.glass_fill_elevated);
+                ui.painter().rect_stroke(
+                    card_rect,
+                    Rounding::same(24.0),
+                    Stroke::new(1.0, pal.glass_rim_top),
+                );
+
+                ui.allocate_ui_at_rect(card_rect.shrink(16.0), |ui| {
+                    let Some(crop) = self.crop.as_mut() else {
+                        return;
+                    };
+                    ui.vertical_centered(|ui| {
+                        ui.label(theme::rich_bold(
+                            "Ajustar foto de perfil",
+                            pal.fs(18.0),
+                            pal.text_primary,
+                        ));
+                        ui.label(theme::rich_reg(
+                            "Arrastra para mover · pellizca o desliza para zoom",
+                            pal.fs(11.0),
+                            pal.text_secondary,
+                        ));
+                    });
+                    ui.add_space(10.0);
+
+                    let (vp_rect, vp_resp) =
+                        ui.allocate_exact_size(egui::vec2(vp_sz, vp_sz), Sense::drag());
+
+                    let w_f = crop.img_w.max(1) as f32;
+                    let h_f = crop.img_h.max(1) as f32;
+                    let base_side = w_f.min(h_f);
+
+                    if let Some(m) = mt {
+                        if (m.zoom_delta - 1.0).abs() > 0.001 {
+                            crop.zoom = (crop.zoom * m.zoom_delta).clamp(1.0, 4.0);
+                            crop.interactuando = true;
+                        }
+                        if m.translation_delta.length_sq() > 0.01 {
+                            let disp_w = w_f * (circle_d * crop.zoom / base_side);
+                            let disp_h = h_f * (circle_d * crop.zoom / base_side);
+                            crop.cx -= m.translation_delta.x / disp_w.max(1.0);
+                            crop.cy -= m.translation_delta.y / disp_h.max(1.0);
+                            crop.interactuando = true;
+                        }
+                    } else if vp_resp.dragged() {
+                        let d = vp_resp.drag_delta();
+                        let disp_w = w_f * (circle_d * crop.zoom / base_side);
+                        let disp_h = h_f * (circle_d * crop.zoom / base_side);
+                        crop.cx -= d.x / disp_w.max(1.0);
+                        crop.cy -= d.y / disp_h.max(1.0);
+                        crop.interactuando = true;
+                    } else {
+                        crop.interactuando = false;
+                    }
+
+                    // Clamp idéntico a procesar_y_guardar_avatar_encuadre
+                    let crop_side = (base_side / crop.zoom.clamp(1.0, 4.0)).max(1.0);
+                    let half_nx = (crop_side * 0.5) / w_f;
+                    let half_ny = (crop_side * 0.5) / h_f;
+                    crop.cx = if half_nx >= 0.5 {
+                        0.5
+                    } else {
+                        crop.cx.clamp(half_nx, 1.0 - half_nx)
+                    };
+                    crop.cy = if half_ny >= 0.5 {
+                        0.5
+                    } else {
+                        crop.cy.clamp(half_ny, 1.0 - half_ny)
+                    };
+
+                    let px_per_img = circle_d / crop_side;
+                    let disp_w = w_f * px_per_img;
+                    let disp_h = h_f * px_per_img;
+                    let img_left = vp_rect.center().x - crop.cx * disp_w;
+                    let img_top = vp_rect.center().y - crop.cy * disp_h;
+                    let img_rect =
+                        Rect::from_min_size(egui::pos2(img_left, img_top), egui::vec2(disp_w, disp_h));
+
+                    let painter = ui.painter();
+                    painter.rect_filled(vp_rect, Rounding::same(16.0), Color32::from_rgb(12, 13, 17));
+                    let clipped = painter.with_clip_rect(vp_rect);
+                    clipped.image(
+                        crop.tex.id(),
+                        img_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                    theme::dibujar_mascara_circular_recorte(
+                        painter,
+                        vp_rect,
+                        circle_r,
+                        Color32::from_rgba_unmultiplied(12, 14, 18, 178),
+                        pal.accent,
+                        crop.interactuando,
+                    );
+                    painter.rect_stroke(
+                        vp_rect,
+                        Rounding::same(16.0),
+                        Stroke::new(1.0, pal.glass_rim_side),
+                    );
+
+                    ui.add_space(10.0);
+
+                    // Barra de zoom estilo Rustify + botones - / + / Centrar
+                    ui.horizontal(|ui| {
+                        if theme::boton_pill(ui, pal, "-", 30.0, 32.0, false).clicked() {
+                            crop.zoom = (crop.zoom - 0.25).clamp(1.0, 4.0);
+                        }
+                        let mut z = crop.zoom;
+                        let sl_w = (ui.available_width() - 134.0).max(60.0);
+                        ui.allocate_ui(egui::vec2(sl_w, 28.0), |ui| {
+                            if theme::slider_rustify(ui, pal, &mut z, 1.0, 4.0, true).changed() {
+                                crop.zoom = z;
+                            }
+                        });
+                        if theme::boton_pill(ui, pal, "+", 30.0, 32.0, false).clicked() {
+                            crop.zoom = (crop.zoom + 0.25).clamp(1.0, 4.0);
+                        }
+                        ui.label(theme::rich_bold(
+                            format!("{:.1}×", crop.zoom),
+                            pal.fs(12.0),
+                            pal.accent,
+                        ));
+                        if theme::boton_pill(ui, pal, "Centrar", 28.0, 56.0, false).clicked() {
+                            crop.cx = 0.5;
+                            crop.cy = 0.5;
+                            crop.zoom = 1.0;
+                        }
+                    });
+
+                    ui.add_space(12.0);
+                    let half = ((ui.available_width() - 8.0) / 2.0).max(90.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if theme::boton_pill(ui, pal, "Cancelar", 42.0, half, false).clicked() {
+                            accion_cancelar = true;
+                        }
+                        if theme::boton_cristal(ui, pal, "Usar foto", 42.0, half, true).clicked() {
+                            accion_guardar = Some((
+                                crop.perfil_id,
+                                crop.src_path.clone(),
+                                crop.zoom,
+                                crop.cx,
+                                crop.cy,
+                            ));
+                        }
+                    });
+                });
+            });
+
+        if accion_cancelar {
+            if let Some(c) = self.crop.take() {
+                let _ = std::fs::remove_file(c.src_path);
+            }
+        } else if let Some((pid, src, zoom, cx, cy)) = accion_guardar {
+            self.crop = None;
+            self.aplicar_recorte_avatar(pid, &src, zoom, cx, cy);
+        }
+    }
+
+    fn render_modal_reset(&mut self, ctx: &egui::Context, pal: &Palette) {
+        if !self.mostrar_confirm_reset {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let mut cancelar = false;
+        let mut confirmar = false;
+
+        egui::Area::new(egui::Id::new("modal_confirm_reset"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let _ = ui.allocate_response(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    Rounding::ZERO,
+                    Color32::from_rgba_unmultiplied(10, 11, 15, 214),
+                );
+
+                let cw = (screen.width() - 44.0).clamp(260.0, 350.0);
+                let ch = 236.0;
+                let crect = Rect::from_center_size(screen.center(), egui::vec2(cw, ch));
+                ui.painter()
+                    .rect_filled(crect, Rounding::same(22.0), pal.glass_fill_elevated);
+                ui.painter().rect_stroke(
+                    crect,
+                    Rounding::same(22.0),
+                    Stroke::new(1.2, pal.danger),
+                );
+
+                ui.allocate_ui_at_rect(crect.shrink(18.0), |ui| {
+                    ui.vertical_centered(|ui| {
+                        let (ir, _) =
+                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
+                        ui.painter().circle_filled(
+                            ir.center(),
+                            24.0,
+                            Color32::from_rgba_unmultiplied(
+                                pal.danger.r(),
+                                pal.danger.g(),
+                                pal.danger.b(),
+                                32,
+                            ),
+                        );
+                        theme::dibujar_icono(ui.painter(), ir.center(), 26.0, Icono::Warning, pal.danger);
+                        ui.add_space(10.0);
+                        ui.label(theme::rich_bold(
+                            "¿Restablecer todos los ajustes?",
+                            pal.fs(17.0),
+                            pal.text_primary,
+                        ));
+                        ui.add_space(6.0);
+                        ui.label(theme::rich_reg(
+                            "Se borrarán todos los ajustes, perfiles, fotos de perfil, ejercicios propios, rutinas e historial. Esta acción no se puede deshacer.",
+                            pal.fs(12.0),
+                            pal.text_secondary,
+                        ));
+                    });
+                    ui.add_space(16.0);
+                    let half = ((ui.available_width() - 10.0) / 2.0).max(96.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if theme::boton_pill(ui, pal, "No, cancelar", 42.0, half, false).clicked() {
+                            cancelar = true;
+                        }
+                        if theme::boton_peligro(ui, pal, "Sí, restablecer", 42.0, half, true)
+                            .clicked()
+                        {
+                            confirmar = true;
+                        }
+                    });
+                });
+            });
+
+        if cancelar {
+            self.mostrar_confirm_reset = false;
+        } else if confirmar {
+            self.restablecer_todo();
+        }
+    }
+
+    fn render_splash(&mut self, ctx: &egui::Context, pal: &Palette) {
+        if !self.splash.activo {
+            return;
+        }
+        let elapsed = self.splash.inicio.elapsed().as_secs_f32();
+        let dur = self.splash.duracion;
+        if elapsed >= dur {
+            self.splash.activo = false;
+            return;
+        }
+        ctx.request_repaint();
+
+        let p_idx = self.data.perfil_activo_idx();
+        let tiene_nombre = self.data.perfiles[p_idx].tiene_nombre_personalizado();
+        let perfil_id = self.data.perfiles[p_idx].id;
+        let perfil_nom = self.data.perfiles[p_idx].nombre.clone();
+        let perfil_col = self.data.perfiles[p_idx].avatar_color_idx;
+        let tex_avatar = if tiene_nombre {
+            self.obtener_textura_avatar(ctx, perfil_id)
+        } else {
+            None
+        };
+
+        // Desvanecimiento global al salir (2.15s -> 2.60s)
+        let exit_alpha = if elapsed > dur - 0.45 {
+            1.0 - ease_in_out((elapsed - (dur - 0.45)) / 0.45)
         } else {
             1.0
         };
-        if fade <= 0.01 {
+        let with_a = |c: Color32, f: f32| -> Color32 {
+            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * f * exit_alpha) as u8)
+        };
+
+        let screen = ctx.screen_rect();
+        let mut saltar = false;
+
+        egui::Area::new(egui::Id::new("splash_bienvenida"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let resp = ui.allocate_response(screen.size(), Sense::click());
+                if resp.clicked() && elapsed > 0.30 {
+                    saltar = true;
+                }
+
+                let painter = ui.painter();
+                painter.rect_filled(screen, Rounding::ZERO, with_a(pal.bg_solid, 1.0));
+
+                let center = screen.center() - egui::vec2(0.0, 26.0);
+
+                // Etapa 1: Resplandor cálido + Logo + arco durazno (0.0 -> 0.65s)
+                let t1 = ease_out_cubic(elapsed / 0.58);
+                theme::dibujar_glow_radial(
+                    painter,
+                    center - egui::vec2(0.0, 28.0),
+                    screen.width() * (0.28 + 0.32 * t1),
+                    with_a(pal.accent, 0.24 * t1),
+                );
+
+                let logo_sz = 90.0 * (0.72 + 0.28 * t1);
+                let logo_c = center - egui::vec2(0.0, 56.0);
+                let arc_t = ease_in_out((elapsed - 0.08) / 0.72);
+                if arc_t > 0.01 {
+                    let segs = 40;
+                    let r_arc = logo_sz * 0.62;
+                    let pts: Vec<Pos2> = (0..=segs)
+                        .map(|i| {
+                            let f = i as f32 / segs as f32;
+                            let ang = -PI * 0.5 + f * arc_t * TAU;
+                            egui::pos2(logo_c.x + ang.cos() * r_arc, logo_c.y + ang.sin() * r_arc)
+                        })
+                        .collect();
+                    painter.add(Shape::line(pts, Stroke::new(2.4, with_a(pal.accent, 0.85))));
+                }
+                if exit_alpha > 0.02 {
+                    theme::dibujar_logo(painter, self.logo_tex.as_ref(), logo_c, logo_sz, pal);
+                }
+
+                // Etapa 2: "BIENVENIDO A" (0.45s -> 0.95s)
+                let t2 = ease_out_cubic((elapsed - 0.45) / 0.48);
+                if t2 > 0.01 {
+                    let y2 = center.y + 22.0 + (1.0 - t2) * 14.0;
+                    painter.text(
+                        theme::snap_pos(painter, egui::pos2(center.x, y2)),
+                        Align2::CENTER_CENTER,
+                        "BIENVENIDO A",
+                        theme::font_bold(pal.fs(12.0)),
+                        with_a(pal.accent, t2),
+                    );
+                }
+
+                // Etapa 3: "Fitness Glass" + subrayado de acento (0.68s -> 1.25s)
+                let t3 = ease_out_cubic((elapsed - 0.68) / 0.50);
+                if t3 > 0.01 {
+                    let y3 = center.y + 52.0 + (1.0 - t3) * 16.0;
+                    painter.text(
+                        theme::snap_pos(painter, egui::pos2(center.x, y3)),
+                        Align2::CENTER_CENTER,
+                        "Fitness Glass",
+                        theme::font_bold(pal.fs(28.0)),
+                        with_a(pal.text_primary, t3),
+                    );
+                    let line_w = 88.0 * ease_out_cubic((elapsed - 0.88) / 0.40);
+                    if line_w > 2.0 {
+                        let ly = y3 + 22.0;
+                        painter.line_segment(
+                            [
+                                egui::pos2(center.x - line_w * 0.5, ly),
+                                egui::pos2(center.x + line_w * 0.5, ly),
+                            ],
+                            Stroke::new(2.2, with_a(pal.accent, t3)),
+                        );
+                    }
+                }
+
+                // Etapa 4: SOLO si ya puso un nombre personalizado
+                if tiene_nombre {
+                    let t4 = ease_out_cubic((elapsed - 1.05) / 0.48);
+                    if t4 > 0.01 {
+                        let g = painter.layout_no_wrap(
+                            perfil_nom.clone(),
+                            theme::font_bold(pal.fs(16.0)),
+                            Color32::WHITE,
+                        );
+                        let pill_w = (g.size().x + 68.0).clamp(132.0, screen.width() - 60.0);
+                        let pill_h = 46.0;
+                        let py = center.y + 114.0 + (1.0 - t4) * 16.0;
+                        let prect =
+                            Rect::from_center_size(egui::pos2(center.x, py), egui::vec2(pill_w, pill_h));
+                        painter.rect_filled(prect, Rounding::same(23.0), with_a(pal.glass_fill_elevated, t4));
+                        painter.rect_stroke(
+                            prect,
+                            Rounding::same(23.0),
+                            Stroke::new(1.0, with_a(pal.accent_line, t4)),
+                        );
+                        if t4 * exit_alpha > 0.25 {
+                            theme::dibujar_avatar_perfil(
+                                painter,
+                                egui::pos2(prect.left() + 24.0, prect.center().y),
+                                15.0,
+                                perfil_col,
+                                &perfil_nom,
+                                tex_avatar.as_ref(),
+                                pal.es_claro,
+                            );
+                        }
+                        painter.text(
+                            theme::snap_pos(painter, egui::pos2(prect.left() + 48.0, prect.center().y)),
+                            Align2::LEFT_CENTER,
+                            &perfil_nom,
+                            theme::font_bold(pal.fs(16.0)),
+                            with_a(pal.text_primary, t4),
+                        );
+                    }
+                }
+            });
+
+        if saltar {
+            self.splash.activo = false;
+        }
+    }
+
+    fn render_toast(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(ref t) = self.toast else {
+            return;
+        };
+        if Instant::now() >= t.expira {
+            self.toast = None;
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("toast_overlay"),
-        ));
-        let screen = ctx.screen_rect();
-        let text_col = Color32::from_rgba_unmultiplied(
-            pal.text_primary.r(),
-            pal.text_primary.g(),
-            pal.text_primary.b(),
-            (255.0 * fade) as u8,
-        );
-        let galley = painter.layout_no_wrap(msg.clone(), font_reg(pal.fs(12.0)), text_col);
-        let pill_w = (galley.size().x + 34.0).min(screen.width() - 32.0);
-        let pill_h = galley.size().y + 18.0;
-        let top_y = screen.top() + self.data.ajustes.margen_superior + 6.0 + (1.0 - fade) * -10.0;
-        let pill = egui::Rect::from_center_size(
-            egui::pos2(screen.center().x, top_y + pill_h * 0.5),
-            egui::vec2(pill_w, pill_h),
-        );
-        let r = Rounding::same(pill_h * 0.5);
-
-        painter.rect_filled(
-            pill.translate(egui::vec2(0.0, 3.0)),
-            r,
-            Color32::from_rgba_unmultiplied(0, 0, 0, (48.0 * fade) as u8),
-        );
-        let bg = pal.dock_fill;
-        painter.rect_filled(
-            pill,
-            r,
-            Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), (244.0 * fade) as u8),
-        );
-        painter.rect_stroke(
-            pill,
-            r,
-            Stroke::new(
-                1.1,
-                Color32::from_rgba_unmultiplied(
-                    pal.accent.r(),
-                    pal.accent.g(),
-                    pal.accent.b(),
-                    (175.0 * fade) as u8,
-                ),
-            ),
-        );
-        painter.galley(
-            snap_pos(&painter, pill.center() - galley.size() * 0.5),
-            galley,
-            text_col,
-        );
+        ctx.request_repaint_after(Duration::from_millis(250));
+        let top_y = self.data.ajustes.margen_superior + 12.0;
+        let bg = if t.es_error {
+            pal.danger
+        } else {
+            pal.pill_active_bg
+        };
+        let fg = if t.es_error {
+            Color32::WHITE
+        } else {
+            pal.pill_active_fg
+        };
+        egui::Area::new(egui::Id::new("toast_overlay"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .anchor(Align2::CENTER_TOP, egui::vec2(0.0, top_y))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(bg)
+                    .rounding(Rounding::same(99.0))
+                    .inner_margin(Margin::symmetric(16.0, 9.0))
+                    .show(ui, |ui| {
+                        ui.label(theme::rich_bold(&t.msg, pal.fs(12.0), fg));
+                    });
+            });
     }
 }
 
-impl eframe::App for FitnessGlassApp {
+impl eframe::App for FitnessApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.actualizar_reloj();
-        self.sincronizar_avatares(ctx);
-        self.cargar_siguiente_miniatura(ctx);
+        self.revisar_galeria_pendiente(ctx);
+        self.tick_entreno(ctx);
+        self.procesar_autoguardado(ctx);
 
-        if self.sucio {
-            self.guardar_ahora();
-        }
-        if let Some((_, ts)) = &self.aviso {
-            if ts.elapsed() > Duration::from_secs(3) {
-                self.aviso = None;
-            }
-        }
-
-        let anim = self.data.ajustes.animaciones_fluidas;
-        let anim_fx = anim && self.data.ajustes.fondo_animado;
         let pal = Palette::from_ajustes(&self.data.ajustes);
+        theme::aplicar_estilo_global(ctx, &pal);
 
-        let style_key = (
-            self.data.ajustes.modo_fondo as u8,
-            self.data.ajustes.acento as u8,
-            self.data.ajustes.intensidad_cristal.to_bits(),
-            self.data.ajustes.escala_texto.to_bits(),
-        );
-        if self.ultimo_estilo_key != Some(style_key) {
-            aplicar_estilo_global(ctx, &pal);
-            self.ultimo_estilo_key = Some(style_key);
-        }
-
-        let trans_elapsed = self.pantalla_inicio.elapsed().as_secs_f32();
-        let trans_p = if anim {
-            (trans_elapsed / 0.24).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let trans_ease = 1.0 - (1.0 - trans_p).powi(3);
-
-        if self.corriendo || trans_p < 1.0 || self.aviso.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(if anim { 16 } else { 100 }));
-        } else if anim_fx {
-            ctx.request_repaint_after(Duration::from_millis(50));
-        }
-
-        let full_rect = ctx.screen_rect();
         let time = ctx.input(|i| i.time);
-        let bg_painter = ctx.layer_painter(egui::LayerId::background());
-        dibujar_fondo_solido(&bg_painter, full_rect, time, &pal, anim_fx);
+        let screen = ctx.screen_rect();
+        theme::dibujar_fondo_solido(
+            &ctx.layer_painter(egui::LayerId::background()),
+            screen,
+            time,
+            &pal,
+            self.data.ajustes.fondo_animado,
+        );
 
-        if self.pantalla != Pantalla::Bienvenida {
-            egui::TopBottomPanel::bottom("nav_glass")
-                .frame(egui::Frame::none())
-                .show_separator_line(false)
-                .show(ctx, |ui| {
-                    self.barra_navegacion_cristal(ui, &pal);
-                });
-        }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none())
+        // Barra inferior flotante estilo Rustify
+        egui::TopBottomPanel::bottom("dock_bottom_panel")
+            .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
+            .show_separator_line(false)
             .show(ctx, |ui| {
-                ui.add_space(self.data.ajustes.margen_superior);
-                ui.add_space((1.0 - trans_ease) * 10.0);
+                self.render_dock(ui, &pal);
+            });
 
+        // Contenido principal desplazable
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
+            .show(ctx, |ui| {
+                let m_top = self.data.ajustes.margen_superior + 10.0;
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         egui::Frame::none()
-                            .inner_margin(egui::Margin::symmetric(16.0, 4.0))
-                            .show(ui, |ui| match self.pantalla {
-                                Pantalla::Bienvenida => self.vista_bienvenida(ui, &pal),
-                                Pantalla::Inicio => self.vista_inicio(ui, &pal),
-                                Pantalla::Dias => self.vista_dias(ui, &pal),
-                                Pantalla::Ejercicios => self.vista_ejercicios(ui, &pal),
-                                Pantalla::Entreno => self.vista_entreno(ui, &pal),
-                                Pantalla::Ajustes => self.vista_ajustes(ui, &pal),
+                            .inner_margin(Margin {
+                                left: 14.0,
+                                right: 14.0,
+                                top: m_top,
+                                bottom: 18.0,
+                            })
+                            .show(ui, |ui| match self.tab {
+                                Tab::Inicio => self.render_inicio(ui, ctx, &pal),
+                                Tab::Dias => self.render_dias(ui, &pal),
+                                Tab::Ejercicios => self.render_ejercicios(ui, &pal),
+                                Tab::Entreno => self.render_entreno(ui, &pal, time),
+                                Tab::Ajustes => self.render_ajustes(ui, ctx, &pal),
                             });
-                        ui.add_space(24.0);
                     });
             });
 
-        self.dibujar_toast_flotante(ctx, &pal);
+        // Capas superiores: teclado opcional, recorte circular, confirmación reset, bienvenida y aviso
+        self.render_teclado_virtual(ctx, &pal);
+        self.render_modal_recorte(ctx, &pal);
+        self.render_modal_reset(ctx, &pal);
+        self.render_splash(ctx, &pal);
+        self.render_toast(ctx, &pal);
+    }
 
-        if anim && trans_p < 1.0 {
-            let fg_painter = ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::new("screen_fade_veil"),
-            ));
-            let alpha = ((1.0 - trans_ease) * if pal.es_claro { 54.0 } else { 72.0 }) as u8;
-            fg_painter.rect_filled(
-                full_rect,
-                Rounding::same(0.0),
-                Color32::from_rgba_unmultiplied(
-                    pal.bg_solid.r(),
-                    pal.bg_solid.g(),
-                    pal.bg_solid.b(),
-                    alpha,
-                ),
-            );
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.dirty {
+            self.guardar_ahora_interno();
         }
     }
-}
-
-#[cfg(target_os = "android")]
-#[no_mangle]
-fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-
-    let data_dir = app.internal_data_path();
-    let options = eframe::NativeOptions {
-        event_loop_builder: Some(Box::new(move |builder| {
-            builder.with_android_app(app);
-        })),
-        ..Default::default()
-    };
-
-    let _ = eframe::run_native(
-        "Fitness Glass",
-        options,
-        Box::new(move |cc| {
-            theme::configurar_fuentes(&cc.egui_ctx);
-            let logo_tex = theme::cargar_textura_logo(&cc.egui_ctx);
-            Ok(Box::new(FitnessGlassApp::new(data_dir, logo_tex)))
-        }),
-    );
 }
