@@ -3489,19 +3489,34 @@ impl FitnessGlassApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                         for modo in ModoFondo::todos() {
-                            if fondo_swatch(
-                                ui,
-                                p,
-                                modo,
-                                self.data.ajustes.modo_fondo == modo,
-                                animar,
-                            )
-                            .clicked()
-                            {
+                    let sel = self.data.ajustes.modo_fondo == modo;
+                            let (c1, c2, c3) = fondo_swatch(modo);
+                            let (r, resp) =
+                                ui.allocate_exact_size(egui::vec2(52.0, 34.0), Sense::click());
+                            let rnd = Rounding::same(10.0);
+                            ui.painter().rect_filled(r, rnd, c1);
+                            ui.painter().circle_filled(
+                                egui::pos2(r.left() + 18.0, r.center().y),
+                                9.0,
+                                c2,
+                            );
+                            ui.painter().circle_filled(
+                                egui::pos2(r.right() - 18.0, r.center().y),
+                                9.0,
+                                c3,
+                            );
+                            ui.painter().rect_stroke(
+                                r,
+                                rnd,
+                                Stroke::new(
+                                    if sel { 2.2 } else { 1.0 },
+                                    if sel { p.accent } else { p.glass_rim_bottom },
+                                ),
+                            );
+                            if resp.clicked() {
                                 self.data.ajustes.modo_fondo = modo;
                                 cambio = true;
                             }
-                        }
                     });
 
                     ui.add_space(10.0);
