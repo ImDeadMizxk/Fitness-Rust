@@ -102,6 +102,8 @@ pub(crate) struct FitnessApp {
     pub(crate) android_app: Option<winit::platform::android::activity::AndroidApp>,
 
     pub(crate) tab: Tab,
+    pub(crate) tab_cambio: Instant,
+    pub(crate) onboarding_activo: bool,
     pub(crate) dia_sel_dias: usize,
     pub(crate) dia_sel_entreno: usize,
     pub(crate) entreno: EntrenoState,
@@ -267,6 +269,9 @@ impl FitnessApp {
         let (hoy_idx, _) = hoy_local(data.ajustes.zona_horaria_horas);
         let logo_tex = theme::cargar_textura_logo(&cc.egui_ctx);
         let mostrar_splash = data.ajustes.mostrar_bienvenida;
+        let p_ini = data.perfil_activo_idx();
+        let onboarding_activo = !data.perfiles[p_ini].tiene_nombre_personalizado()
+            && data.perfiles[p_ini].avatar_path.is_none();
 
         let mut app = Self {
             data,
@@ -274,6 +279,8 @@ impl FitnessApp {
             #[cfg(target_os = "android")]
             android_app,
             tab: Tab::Inicio,
+            tab_cambio: Instant::now(),
+            onboarding_activo,
             dia_sel_dias: hoy_idx,
             dia_sel_entreno: hoy_idx,
             entreno: EntrenoState::new(hoy_idx),
@@ -308,6 +315,15 @@ impl FitnessApp {
         };
         app.preparar_ejercicio_entreno();
         app
+    }
+
+    pub(crate) fn cambiar_tab(&mut self, nueva: Tab) {
+        if self.tab != nueva {
+            self.tab = nueva;
+            self.tab_cambio = Instant::now();
+            self.teclado_target = None;
+            self.confirm_borrar_perfil = false;
+        }
     }
 
     pub(crate) fn mostrar_toast(&mut self, msg: impl Into<String>, es_error: bool) {
@@ -546,6 +562,7 @@ impl FitnessApp {
         self.dia_sel_dias = hoy_idx;
         self.dia_sel_entreno = hoy_idx;
         self.entreno = EntrenoState::new(hoy_idx);
+        self.onboarding_activo = true;
         self.preparar_ejercicio_entreno();
         self.marcar_cambios(true);
         self.mostrar_toast("Todos los ajustes y datos fueron restablecidos", false);
