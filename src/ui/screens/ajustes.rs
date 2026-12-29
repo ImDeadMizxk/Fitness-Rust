@@ -1,34 +1,15 @@
 use crate::data;
 use crate::models::{self, NivelPersona, ObjetivoPersona};
-use crate::state::{ancho_pill, FitnessApp, SplashState, TecladoTarget};
+use crate::state::{ancho_pill, FitnessApp, SplashState};
 use crate::theme::{self, Palette};
-use eframe::egui::{self, Color32, Sense, Stroke};
+use eframe::egui::{self, Sense, Stroke};
 use std::time::Instant;
 
 impl FitnessApp {
     pub(crate) fn render_ajustes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette) {
         let mut changed = false;
 
-        ui.horizontal(|ui| {
-            ui.label(theme::rich_bold("Ajustes", pal.fs(22.0), pal.text_primary));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (txt, fg) = if self.error_guardado.is_some() {
-                    ("Error al guardar", pal.danger)
-                } else if self.dirty {
-                    ("Guardando...", pal.warning)
-                } else {
-                    ("Guardado automático", pal.success)
-                };
-                theme::badge_pill(
-                    ui,
-                    pal,
-                    txt,
-                    fg,
-                    Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 24),
-                );
-            });
-        });
-
+        ui.label(theme::rich_bold("Ajustes", pal.fs(22.0), pal.text_primary));
         ui.add_space(10.0);
 
         // === PERFIL ACTIVO Y FOTO ===
@@ -42,7 +23,6 @@ impl FitnessApp {
 
         let mut pedir_galeria = false;
         let mut pedir_quitar_foto = false;
-        let mut toggle_kb_perfil = false;
 
         theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
             ui.label(theme::rich_bold("Perfil activo", pal.fs(15.0), pal.text_primary));
@@ -99,32 +79,18 @@ impl FitnessApp {
             ));
             ui.add_space(4.0);
             let p_mut = &mut self.data.perfiles[p_idx];
-            ui.horizontal(|ui| {
-                let tw = (ui.available_width() - 86.0).max(120.0);
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut p_mut.nombre)
-                            .desired_width(tw)
-                            .font(theme::font_reg(pal.fs(14.0)))
-                            .hint_text("Ej. Evan"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if theme::boton_pill(
-                    ui,
-                    pal,
-                    "Teclado",
-                    34.0,
-                    78.0,
-                    self.teclado_target == Some(TecladoTarget::PerfilNombre),
+            let tw = ui.available_width();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut p_mut.nombre)
+                        .desired_width(tw)
+                        .font(theme::font_reg(pal.fs(14.0)))
+                        .hint_text("Tú nombre"),
                 )
-                .clicked()
-                {
-                    toggle_kb_perfil = true;
-                }
-            });
+                .changed()
+            {
+                changed = true;
+            }
 
             ui.add_space(8.0);
             ui.label(theme::rich_reg("Color de aro", pal.fs(12.0), pal.text_secondary));
@@ -277,17 +243,10 @@ impl FitnessApp {
         if pedir_quitar_foto {
             self.quitar_foto_perfil(perfil_id);
         }
-        if toggle_kb_perfil {
-            self.teclado_target = if self.teclado_target == Some(TecladoTarget::PerfilNombre) {
-                None
-            } else {
-                Some(TecladoTarget::PerfilNombre)
-            };
-        }
 
         ui.add_space(12.0);
 
-        // === APARIENCIA (TEMAS + ACENTOS + SLIDERS RUSTIFY) ===
+        // === APARIENCIA (TEMAS + ACENTOS + CONTROLES CON - / +) ===
         theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
             ui.label(theme::rich_bold("Tema y estilo", pal.fs(15.0), pal.text_primary));
             ui.add_space(8.0);
@@ -346,27 +305,25 @@ impl FitnessApp {
                     pal.text_secondary,
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.intensidad_cristal =
+                            (self.data.ajustes.intensidad_cristal + 0.05).min(1.0);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("{:.0}%", self.data.ajustes.intensidad_cristal * 100.0),
                         pal.fs(12.0),
                         pal.text_primary,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.intensidad_cristal =
+                            (self.data.ajustes.intensidad_cristal - 0.05).max(0.30);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(
-                ui,
-                pal,
-                &mut self.data.ajustes.intensidad_cristal,
-                0.30,
-                1.0,
-                false,
-            )
-            .changed()
-            {
-                changed = true;
-            }
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg(
                     "Tamaño de texto",
@@ -374,27 +331,25 @@ impl FitnessApp {
                     pal.text_secondary,
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.escala_texto =
+                            (self.data.ajustes.escala_texto + 0.02).min(1.22);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("{:.0}%", self.data.ajustes.escala_texto * 100.0),
                         pal.fs(12.0),
                         pal.text_primary,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.escala_texto =
+                            (self.data.ajustes.escala_texto - 0.02).max(0.88);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(
-                ui,
-                pal,
-                &mut self.data.ajustes.escala_texto,
-                0.88,
-                1.22,
-                false,
-            )
-            .changed()
-            {
-                changed = true;
-            }
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             let animar = self.data.ajustes.animaciones_fluidas;
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg(
@@ -486,65 +441,73 @@ impl FitnessApp {
                 });
             });
 
-            ui.add_space(8.0);
-            let mut d_val = self.data.ajustes.descanso_default_secs as f32;
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg("Descanso base", pal.fs(12.0), pal.text_secondary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.descanso_default_secs =
+                            (self.data.ajustes.descanso_default_secs + 5).min(240);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("{} seg", self.data.ajustes.descanso_default_secs),
                         pal.fs(12.0),
                         pal.accent,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.descanso_default_secs =
+                            self.data.ajustes.descanso_default_secs.saturating_sub(5).max(15);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(ui, pal, &mut d_val, 15.0, 240.0, true).changed() {
-                self.data.ajustes.descanso_default_secs = ((d_val / 5.0).round() * 5.0) as u32;
-                changed = true;
-            }
 
-            ui.add_space(6.0);
-            let mut z_val = self.data.ajustes.zona_horaria_horas as f32;
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg("Zona horaria", pal.fs(12.0), pal.text_secondary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.zona_horaria_horas =
+                            (self.data.ajustes.zona_horaria_horas + 1).min(14);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("UTC {:+}", self.data.ajustes.zona_horaria_horas),
                         pal.fs(12.0),
                         pal.text_primary,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.zona_horaria_horas =
+                            (self.data.ajustes.zona_horaria_horas - 1).max(-12);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(ui, pal, &mut z_val, -12.0, 14.0, false).changed() {
-                self.data.ajustes.zona_horaria_horas = z_val.round() as i32;
-                changed = true;
-            }
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg("Margen superior", pal.fs(12.0), pal.text_secondary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.margen_superior =
+                            (self.data.ajustes.margen_superior + 2.0).min(80.0);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("{:.0} px", self.data.ajustes.margen_superior),
                         pal.fs(12.0),
                         pal.text_primary,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.margen_superior =
+                            (self.data.ajustes.margen_superior - 2.0).max(0.0);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(
-                ui,
-                pal,
-                &mut self.data.ajustes.margen_superior,
-                0.0,
-                80.0,
-                false,
-            )
-            .changed()
-            {
-                changed = true;
-            }
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(theme::rich_reg(
                     "Margen inferior (barra Android)",
@@ -552,30 +515,28 @@ impl FitnessApp {
                     pal.text_secondary,
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::boton_pill(ui, pal, "+", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.margen_inferior =
+                            (self.data.ajustes.margen_inferior + 2.0).min(80.0);
+                        changed = true;
+                    }
                     ui.label(theme::rich_bold(
                         format!("{:.0} px", self.data.ajustes.margen_inferior),
                         pal.fs(12.0),
                         pal.text_primary,
                     ));
+                    if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
+                        self.data.ajustes.margen_inferior =
+                            (self.data.ajustes.margen_inferior - 2.0).max(0.0);
+                        changed = true;
+                    }
                 });
             });
-            if theme::slider_rustify(
-                ui,
-                pal,
-                &mut self.data.ajustes.margen_inferior,
-                0.0,
-                80.0,
-                false,
-            )
-            .changed()
-            {
-                changed = true;
-            }
         });
 
         ui.add_space(12.0);
 
-        // === DATOS (SIN BOTÓN GUARDAR AHORA — CON RESTABLECER TODO + AVISO) ===
+        // === DATOS ===
         theme::glass_card(ui, pal, 18.0, egui::vec2(14.0, 14.0), |ui| {
             ui.label(theme::rich_bold("Datos", pal.fs(15.0), pal.text_primary));
             ui.add_space(4.0);
