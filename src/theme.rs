@@ -41,7 +41,7 @@ pub fn snap_pos(painter: &egui::Painter, pos: Pos2) -> Pos2 {
 }
 
 pub fn configurar_fuentes(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
+    let mut fonts = FontDefinitions::empty();
 
     fonts.font_data.insert(
         "roboto_regular".to_owned(),
@@ -52,22 +52,16 @@ pub fn configurar_fuentes(ctx: &egui::Context) {
         FontData::from_static(ROBOTO_BOLD),
     );
 
-    let mut prop_fallbacks = fonts
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
-    prop_fallbacks.retain(|n| n != "roboto_regular" && n != FAM_BOLD);
-
-    let mut reg_stack = vec!["roboto_regular".to_owned()];
-    reg_stack.extend(prop_fallbacks.iter().cloned());
-    fonts.families.insert(FontFamily::Proportional, reg_stack);
-
-    let mut bold_stack = vec![FAM_BOLD.to_owned(), "roboto_regular".to_owned()];
-    bold_stack.extend(prop_fallbacks);
     fonts
         .families
-        .insert(FontFamily::Name(FAM_BOLD.into()), bold_stack);
+        .insert(FontFamily::Proportional, vec!["roboto_regular".to_owned()]);
+    fonts
+        .families
+        .insert(FontFamily::Monospace, vec!["roboto_regular".to_owned()]);
+    fonts.families.insert(
+        FontFamily::Name(FAM_BOLD.into()),
+        vec![FAM_BOLD.to_owned(), "roboto_regular".to_owned()],
+    );
 
     ctx.set_fonts(fonts);
 }
@@ -87,7 +81,6 @@ pub fn font_reg(size: f32) -> FontId {
 
 #[inline]
 pub fn font_med(size: f32) -> FontId {
-    // Reutiliza Roboto Regular para reducir el atlas y evitar sangrado de glifos en Android
     font_reg(size)
 }
 
@@ -931,7 +924,6 @@ pub fn boton_cristal(
         );
     }
 
-    // Superficie uniforme limpia (sin franja horizontal que corte el texto)
     painter.rect_filled(draw_rect, r, fill);
     painter.rect_stroke(draw_rect, r, Stroke::new(0.95, border));
 
