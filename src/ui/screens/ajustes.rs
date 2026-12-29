@@ -95,9 +95,9 @@ impl FitnessApp {
             ui.add_space(8.0);
             ui.label(theme::rich_reg("Color de aro", pal.fs(12.0), pal.text_secondary));
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for i in 0..8 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                for i in 0..theme::AVATAR_TONES_COUNT {
                     let (ring, core, _) = theme::avatar_tone(i, pal.es_claro);
                     let (sr, sresp) =
                         ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
@@ -222,7 +222,7 @@ impl FitnessApp {
                             nom_final,
                             ObjetivoPersona::Fuerza,
                             NivelPersona::Intermedio,
-                            (nid as usize) % 8,
+                            (nid as usize) % theme::AVATAR_TONES_COUNT,
                             &self.data.catalogo,
                             self.data.ajustes.descanso_default_secs,
                         );
@@ -310,11 +310,17 @@ impl FitnessApp {
                             (self.data.ajustes.intensidad_cristal + 0.05).min(1.0);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("{:.0}%", self.data.ajustes.intensidad_cristal * 100.0),
-                        pal.fs(12.0),
-                        pal.text_primary,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("{:.0}%", self.data.ajustes.intensidad_cristal * 100.0),
+                                pal.fs(12.0),
+                                pal.text_primary,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.intensidad_cristal =
                             (self.data.ajustes.intensidad_cristal - 0.05).max(0.30);
@@ -336,11 +342,17 @@ impl FitnessApp {
                             (self.data.ajustes.escala_texto + 0.02).min(1.22);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("{:.0}%", self.data.ajustes.escala_texto * 100.0),
-                        pal.fs(12.0),
-                        pal.text_primary,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("{:.0}%", self.data.ajustes.escala_texto * 100.0),
+                                pal.fs(12.0),
+                                pal.text_primary,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.escala_texto =
                             (self.data.ajustes.escala_texto - 0.02).max(0.88);
@@ -450,11 +462,17 @@ impl FitnessApp {
                             (self.data.ajustes.descanso_default_secs + 5).min(240);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("{} seg", self.data.ajustes.descanso_default_secs),
-                        pal.fs(12.0),
-                        pal.accent,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("{} seg", self.data.ajustes.descanso_default_secs),
+                                pal.fs(12.0),
+                                pal.accent,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.descanso_default_secs =
                             self.data.ajustes.descanso_default_secs.saturating_sub(5).max(15);
@@ -472,11 +490,17 @@ impl FitnessApp {
                             (self.data.ajustes.zona_horaria_horas + 1).min(14);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("UTC {:+}", self.data.ajustes.zona_horaria_horas),
-                        pal.fs(12.0),
-                        pal.text_primary,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("UTC {:+}", self.data.ajustes.zona_horaria_horas),
+                                pal.fs(12.0),
+                                pal.text_primary,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.zona_horaria_horas =
                             (self.data.ajustes.zona_horaria_horas - 1).max(-12);
@@ -494,11 +518,17 @@ impl FitnessApp {
                             (self.data.ajustes.margen_superior + 2.0).min(80.0);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("{:.0} px", self.data.ajustes.margen_superior),
-                        pal.fs(12.0),
-                        pal.text_primary,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("{:.0} px", self.data.ajustes.margen_superior),
+                                pal.fs(12.0),
+                                pal.text_primary,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.margen_superior =
                             (self.data.ajustes.margen_superior - 2.0).max(0.0);
@@ -520,11 +550,17 @@ impl FitnessApp {
                             (self.data.ajustes.margen_inferior + 2.0).min(80.0);
                         changed = true;
                     }
-                    ui.label(theme::rich_bold(
-                        format!("{:.0} px", self.data.ajustes.margen_inferior),
-                        pal.fs(12.0),
-                        pal.text_primary,
-                    ));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 28.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            ui.label(theme::rich_bold(
+                                format!("{:.0} px", self.data.ajustes.margen_inferior),
+                                pal.fs(12.0),
+                                pal.text_primary,
+                            ));
+                        },
+                    );
                     if theme::boton_pill(ui, pal, "-", 28.0, 32.0, false).clicked() {
                         self.data.ajustes.margen_inferior =
                             (self.data.ajustes.margen_inferior - 2.0).max(0.0);
