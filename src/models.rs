@@ -428,7 +428,7 @@ impl Default for AjustesApp {
             intensidad_cristal: 0.78,
             escala_texto: 1.0,
             animaciones_fluidas: true,
-            fondo_animado: false,
+            fondo_animado: true,
             descanso_default_secs: 60,
             auto_descanso: true,
             mostrar_bienvenida: true,
