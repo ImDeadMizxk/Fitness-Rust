@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icon.png" alt="Fitness Glass Logo" width="136" height="136" />
+<img src="icon-rounded.svg" alt="icon.png" width="136" height="136" />
 
 # Fitness Glass
 
