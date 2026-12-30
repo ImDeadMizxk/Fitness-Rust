@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icon.png" alt="Fitness Glass Logo" width="136" />
+<img src="icon-rounded.svg" alt="Fitness Glass Logo" width="136" height="136" />
 
 # Fitness Glass
 
@@ -70,6 +70,6 @@
 │           ├── ejercicios.rs    # Catálogo, filtros por categoría y ejercicios propios
 │           ├── entreno.rs       # Temporizador circular, controles y ejercicios del día
 │           └── ajustes.rs       # Perfil, 16 colores de aro, temas, controles - / + y reset
-├── icon.png                     # Ícono fuente del APK, la app y este README
+├── icon.png                     # Ícono fuente del APK y la app
 ├── icon-rounded.svg             # Máscara con esquinas redondeadas para el logo en GitHub
 └── Cargo.toml                   # Configuración optimizada de fitness_glass (v3.2.0)
